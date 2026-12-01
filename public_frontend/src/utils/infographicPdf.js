@@ -9,6 +9,15 @@ import {
   provinceImpactValue,
   shortProvinceLabel,
 } from './impactMap.js'
+import {
+  buildCantonImpactMap,
+  cantonImpactValue,
+  cantonLabelPoint,
+  cantonMapBounds,
+  cantonProjection,
+  projectedCantonPolygons,
+  provinceCantons,
+} from './cantonImpactMap.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
 
@@ -408,22 +417,46 @@ function drawMapShadow(doc, x, y, width, height) {
   })
 }
 
-function renderMap(doc, items) {
+function renderMap(doc, options) {
   const x = 8
   const y = 62
   const width = 97
   const height = 97
-  const summary = buildProvinceImpactMap(items)
-  drawMapShadow(doc, x, y, width, height)
-  ECUADOR_PROVINCES.forEach((province) => {
-    const value = provinceImpactValue(summary, province.name)
-    drawProvince(doc, province, x, y, width, height, impactColor(value, summary.maximum, value !== undefined).rgb)
-  })
-  ECUADOR_PROVINCES.forEach((province) => {
-    const [labelX, labelY] = province.label
-    font(doc, 'bold', province.name.includes('Santo Domingo') ? 2.2 : 2.8, [45, 56, 72])
-    doc.text(shortProvinceLabel(province.name), x + labelX * width / 600, y + labelY * height / 600, { align: 'center' })
-  })
+  if (options.reportScope === 'provincial') {
+    const cantons = provinceCantons(options.provinceName)
+    const summary = buildCantonImpactMap(options.items)
+    const project = cantonProjection(cantonMapBounds(cantons))
+    cantons.forEach((canton) => {
+      const value = cantonImpactValue(summary, canton.name)
+      const fill = impactColor(value, summary.maximum, value !== undefined).rgb
+      projectedCantonPolygons(canton, project).forEach((polygon) => polygon.forEach((ring) => {
+        if (ring.length < 3) return
+        const points = ring.map(([pointX, pointY]) => [x + pointX * width / 600, y + pointY * height / 600])
+        const vectors = points.slice(1).map(([pointX, pointY], index) => [pointX - points[index][0], pointY - points[index][1]])
+        doc.setFillColor(...fill)
+        doc.setDrawColor(63, 75, 63)
+        doc.setLineWidth(0.12)
+        doc.lines(vectors, points[0][0], points[0][1], [1, 1], 'FD', true)
+      }))
+    })
+    cantons.forEach((canton) => {
+      const [labelX, labelY] = cantonLabelPoint(canton, project)
+      font(doc, 'bold', 1.8, [45, 56, 72])
+      doc.text(canton.name.toUpperCase(), x + labelX * width / 600, y + labelY * height / 600, { align: 'center', maxWidth: 12 })
+    })
+  } else {
+    const summary = buildProvinceImpactMap(options.items)
+    drawMapShadow(doc, x, y, width, height)
+    ECUADOR_PROVINCES.forEach((province) => {
+      const value = provinceImpactValue(summary, province.name)
+      drawProvince(doc, province, x, y, width, height, impactColor(value, summary.maximum, value !== undefined).rgb)
+    })
+    ECUADOR_PROVINCES.forEach((province) => {
+      const [labelX, labelY] = province.label
+      font(doc, 'bold', province.name.includes('Santo Domingo') ? 2.2 : 2.8, [45, 56, 72])
+      doc.text(shortProvinceLabel(province.name), x + labelX * width / 600, y + labelY * height / 600, { align: 'center' })
+    })
+  }
   const legendX = 78
   const legendY = 121
   const legendWidth = 27
@@ -871,7 +904,7 @@ export async function buildInfographicPdf(options = {}) {
   const meta = metadata(normalized)
   renderNarrative(doc, normalized, meta)
   renderMetricCards(doc, normalized, assets)
-  renderMap(doc, normalized.items)
+  renderMap(doc, normalized)
   renderEventDonut(doc, normalized.tipoLluviasItems)
   renderProvinceTable(doc, normalized.items)
   renderProvinceChart(doc, normalized.items)

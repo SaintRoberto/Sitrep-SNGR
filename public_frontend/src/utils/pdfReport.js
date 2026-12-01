@@ -11,6 +11,10 @@ import {
   provinceImpactValue,
   shortProvinceLabel,
 } from './impactMap.js'
+import {
+  buildCantonImpactMap, cantonImpactValue, cantonLabelPoint, cantonMapBounds,
+  cantonProjection, projectedCantonPolygons, provinceCantons,
+} from './cantonImpactMap.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
 
@@ -1235,6 +1239,9 @@ function renderGenericTable(doc, currentY, items, options = {}) {
   const columns = (options.columns || detectColumns(items, options.priority))
     .filter((column) => !options.excludeKeys?.includes(column.key))
     .filter((column) => !['number', 'decimal'].includes(column.type) || sum(items, column.key) !== 0)
+    .map((column) => options.columnLabels?.[column.key]
+      ? { ...column, label: options.columnLabels[column.key] }
+      : column)
   if (!columns.length) return currentY
   currentY = ensurePageSpace(doc, currentY, 30)
   const body = items.map((row) => columns.map((column) => tableValue(column, row?.[column.key])))
@@ -1367,8 +1374,13 @@ function renderAssistanceTable(doc, currentY, items, introSegments, metadata) {
     estimatedHeight: 10,
   })
   currentY = renderGenericTable(doc, currentY, items, {
-    priority: ['Provincias', 'Provincia', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes'],
-    excludeKeys: ['ProvinciaID', 'CantonID'],
+    priority: metadata.reportScope === 'provincial'
+      ? ['Canton', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes']
+      : ['Provincias', 'Provincia', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes'],
+    excludeKeys: metadata.reportScope === 'provincial'
+      ? ['ProvinciaID', 'Provincia', 'Provincias', 'CantonID']
+      : ['ProvinciaID', 'CantonID'],
+    columnLabels: metadata.reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
     total: true,
     fontSize: 5.6,
   })
@@ -1880,22 +1892,43 @@ function renderProvinceImpactMap(doc, currentY, items, analystName, analystEmail
   currentY = renderSectionTitle(doc, PAGE.top, '9', reportScope === 'provincial'
     ? `Mapa de Personas Impactadas por lluvias en la provincia de ${provinceName}`
     : 'Mapa de Personas Impactadas por lluvias a Nivel Nacional')
-  const summary = buildProvinceImpactMap(items)
   const mapWidth = 145
   const mapX = PAGE.left + (PAGE.contentWidth - mapWidth) / 2
   const mapY = currentY + 2
   const mapHeight = mapWidth
 
-  ECUADOR_PROVINCES.forEach((province) => {
-    const value = provinceImpactValue(summary, province.name)
-    drawProvinceGeometry(doc, province, mapX, mapY, mapWidth, mapHeight, impactColor(value, summary.maximum, value !== undefined).rgb)
-  })
-
-  ECUADOR_PROVINCES.forEach((province) => {
-    const [labelX, labelY] = province.label
-    font(doc, 'bold', province.name === 'Santo Domingo de los Tsáchilas' ? 3.5 : 4.5, [38, 50, 66])
-    doc.text(shortProvinceLabel(province.name), mapX + labelX * mapWidth / 600, mapY + labelY * mapHeight / 600, { align: 'center' })
-  })
+  if (reportScope === 'provincial') {
+    const cantons = provinceCantons(provinceName)
+    const summary = buildCantonImpactMap(items)
+    const project = cantonProjection(cantonMapBounds(cantons))
+    cantons.forEach((canton) => {
+      const value = cantonImpactValue(summary, canton.name)
+      const fill = impactColor(value, summary.maximum, value !== undefined).rgb
+      projectedCantonPolygons(canton, project).forEach((polygon) => polygon.forEach((ring) => {
+        if (ring.length < 3) return
+        const points = ring.map(([x, y]) => [mapX + x * mapWidth / 600, mapY + y * mapHeight / 600])
+        const vectors = points.slice(1).map(([x, y], index) => [x - points[index][0], y - points[index][1]])
+        doc.setFillColor(...fill); doc.setDrawColor(63, 75, 63); doc.setLineWidth(0.18)
+        doc.lines(vectors, points[0][0], points[0][1], [1, 1], 'FD', true)
+      }))
+    })
+    cantons.forEach((canton) => {
+      const [labelX, labelY] = cantonLabelPoint(canton, project)
+      font(doc, 'bold', 2.5, [38, 50, 66])
+      doc.text(canton.name.toUpperCase(), mapX + labelX * mapWidth / 600, mapY + labelY * mapHeight / 600, { align: 'center', maxWidth: 18 })
+    })
+  } else {
+    const summary = buildProvinceImpactMap(items)
+    ECUADOR_PROVINCES.forEach((province) => {
+      const value = provinceImpactValue(summary, province.name)
+      drawProvinceGeometry(doc, province, mapX, mapY, mapWidth, mapHeight, impactColor(value, summary.maximum, value !== undefined).rgb)
+    })
+    ECUADOR_PROVINCES.forEach((province) => {
+      const [labelX, labelY] = province.label
+      font(doc, 'bold', province.name === 'Santo Domingo de los Tsáchilas' ? 3.5 : 4.5, [38, 50, 66])
+      doc.text(shortProvinceLabel(province.name), mapX + labelX * mapWidth / 600, mapY + labelY * mapHeight / 600, { align: 'center' })
+    })
+  }
 
   const legendWidth = 36
   const legendHeight = 55
@@ -1961,9 +1994,7 @@ export async function buildEventosLluviasPdf({
   if (!report24h) currentY = renderAssistance(doc, currentY, asistenciaItems, asistenciaSNDGIRDItems, metadata)
   if (!report24h) currentY = renderDeclarations(doc, currentY, alertDeclarations, emergencyDeclarations, nationalCoeItems, provincialCoeItems, municipalCoeItems, parishCoeItems, metadata, reportScope, provinceName)
   currentY = renderHighImpactEvents(doc, currentY, highImpactEvents, metadata, report24h)
-  if (!report24h) renderProvinceImpactMap(doc, currentY, reportScope === 'provincial'
-    ? [{ Provincia: provinceName, ImpactadasPersonas: sum(items, 'ImpactadasPersonas') }]
-    : items, analystName, analystEmail, reportScope, provinceName)
+  if (!report24h) renderProvinceImpactMap(doc, currentY, items, analystName, analystEmail, reportScope, provinceName)
   decoratePages(doc, { assets, metadata, publishedAt })
   return doc
 }

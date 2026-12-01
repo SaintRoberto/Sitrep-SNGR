@@ -32,6 +32,15 @@ import {
   provinceImpactValue,
   shortProvinceLabel,
 } from './impactMap.js'
+import {
+  buildCantonImpactMap,
+  cantonImpactValue,
+  cantonLabelPoint,
+  cantonMapBounds,
+  cantonProjection,
+  projectedCantonPolygons,
+  provinceCantons,
+} from './cantonImpactMap.js'
 
 const COLORS = {
   navy: '1F3C69',
@@ -964,10 +973,71 @@ function provinceMapImage(items) {
   return canvas.toDataURL('image/png')
 }
 
+function cantonMapImage(items, provinceName) {
+  if (typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = 900
+  canvas.height = 900
+  const context = canvas.getContext('2d')
+  const cantons = provinceCantons(provinceName)
+  const summary = buildCantonImpactMap(items)
+  const project = cantonProjection(cantonMapBounds(cantons), 900, 900, 55)
+  context.fillStyle = '#FFFFFF'
+  context.fillRect(0, 0, canvas.width, canvas.height)
+  context.lineJoin = 'round'
+  cantons.forEach((canton) => {
+    const value = cantonImpactValue(summary, canton.name)
+    context.fillStyle = impactColor(value, summary.maximum, value !== undefined).hex
+    context.strokeStyle = '#5F6B7A'
+    context.lineWidth = 1.5
+    projectedCantonPolygons(canton, project).forEach((polygon) => {
+      context.beginPath()
+      polygon.forEach((ring) => ring.forEach(([x, y], index) => {
+        if (index === 0) context.moveTo(x, y)
+        else context.lineTo(x, y)
+      }))
+      context.fill('evenodd')
+      context.stroke()
+    })
+  })
+  context.fillStyle = '#263242'
+  context.textAlign = 'center'
+  context.font = 'bold 10px Arial Narrow, Arial, sans-serif'
+  cantons.forEach((canton) => {
+    const [x, y] = cantonLabelPoint(canton, project)
+    context.fillText(canton.name.toUpperCase(), x, y, 105)
+  })
+  const legend = impactLegend()
+  context.fillStyle = 'rgba(255,255,255,0.94)'
+  context.strokeStyle = '#8FB1D8'
+  context.fillRect(585, 610, 285, 210)
+  context.strokeRect(585, 610, 285, 210)
+  context.fillStyle = '#1F3C69'
+  context.textAlign = 'left'
+  context.font = 'bold 15px Arial Narrow, Arial, sans-serif'
+  context.fillText('Escala de afectación', 602, 637)
+  legend.forEach((entry, index) => {
+    const y = 657 + index * 25
+    context.fillStyle = entry.color.hex
+    context.fillRect(603, y, 32, 17)
+    context.strokeStyle = '#D5DDE8'
+    context.strokeRect(603, y, 32, 17)
+    context.fillStyle = '#1F3C69'
+    context.font = '13px Arial Narrow, Arial, sans-serif'
+    context.fillText(entry.label, 644, y + 14)
+  })
+  return canvas.toDataURL('image/png')
+}
+
 function addGenericTable(children, items, priority = [], total = false, options = {}) {
   if (!items.length) return
   const columns = (options.columns || detectColumns(items, priority))
     .filter((column) => !options.excludeKeys?.includes(column.key))
+    .map((column) => ({
+      ...column,
+      ...(options.columnLabels?.[column.key] ? { label: options.columnLabels[column.key] } : {}),
+      ...(options.horizontalKeys?.includes(column.key) ? { horizontal: true } : {}),
+    }))
   const rows = [...items]
   const totalKeys = new Set(options.totalKeys || [])
   if (total) {
@@ -1577,17 +1647,29 @@ export async function buildEventosLluviasWord({
     children.push(sectionTitle('6', 'Asistencia Humanitaria'))
     if (asistenciaItems.length && sum(asistenciaItems, 'Total Bienes')) {
       children.push(paragraphFromSegments([['Por eventos producidos por lluvias desde el ', false], [metadata.startLong, true], [' hasta el ', false], [`${metadata.endLong}, `, true], ['la SNGR ha entregado a la población un total de ', false], [`${fmt(sum(asistenciaItems, 'Total Bienes'))} bienes de asistencia:`, true]]))
-      addGenericTable(children, asistenciaItems, ['Provincias', 'Provincia', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes'], true, {
+      addGenericTable(children, asistenciaItems, reportScope === 'provincial'
+        ? ['Canton', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes']
+        : ['Provincias', 'Provincia', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes'], true, {
         verticalHeaders: verticalDataHeader,
-        excludeKeys: ['ProvinciaID', 'CantonID'],
+        excludeKeys: reportScope === 'provincial'
+          ? ['ProvinciaID', 'Provincia', 'Provincias', 'CantonID']
+          : ['ProvinciaID', 'CantonID'],
+        columnLabels: reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
+        horizontalKeys: reportScope === 'provincial' ? ['Canton'] : undefined,
       })
       children.push(sourceLine(metadata))
     }
     if (asistenciaSNDGIRDItems.length && sum(asistenciaSNDGIRDItems, 'Total Bienes')) {
       children.push(paragraphFromSegments([['El resto del SNDGIRD ha entregado a la población un total de ', false], [`${fmt(sum(asistenciaSNDGIRDItems, 'Total Bienes'))} bienes de asistencia:`, true]]))
-      addGenericTable(children, asistenciaSNDGIRDItems, ['Provincias', 'Provincia', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes'], true, {
+      addGenericTable(children, asistenciaSNDGIRDItems, reportScope === 'provincial'
+        ? ['Canton', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes']
+        : ['Provincias', 'Provincia', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes'], true, {
         verticalHeaders: verticalDataHeader,
-        excludeKeys: ['ProvinciaID', 'CantonID'],
+        excludeKeys: reportScope === 'provincial'
+          ? ['ProvinciaID', 'Provincia', 'Provincias', 'CantonID']
+          : ['ProvinciaID', 'CantonID'],
+        columnLabels: reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
+        horizontalKeys: reportScope === 'provincial' ? ['Canton'] : undefined,
       })
       children.push(sourceLine(metadata))
     }
@@ -1805,9 +1887,9 @@ export async function buildEventosLluviasWord({
     children.push(sectionTitle('9', reportScope === 'provincial'
       ? `Mapa de Personas Impactadas por lluvias en la provincia de ${provinceName}`
       : 'Mapa de Personas Impactadas por lluvias a Nivel Nacional'))
-    const mapImage = provinceMapImage(reportScope === 'provincial'
-      ? [{ Provincia: provinceName, ImpactadasPersonas: sum(items, 'ImpactadasPersonas') }]
-      : items)
+    const mapImage = reportScope === 'provincial'
+      ? cantonMapImage(items, provinceName)
+      : provinceMapImage(items)
     if (mapImage) children.push(new Paragraph({
       children: [new ImageRun({ type: 'png', data: mapImage, transformation: { width: 590, height: 590 } })],
       alignment: AlignmentType.CENTER,

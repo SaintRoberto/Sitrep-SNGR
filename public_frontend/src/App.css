@@ -1362,6 +1362,11 @@ td.impact-maximum {
   pointer-events: none;
 }
 
+.canton-impact-map-label {
+  font-size: 6.5px;
+  stroke-width: 1.4px;
+}
+
 .impact-map-legend {
   position: absolute;
   right: 8%;

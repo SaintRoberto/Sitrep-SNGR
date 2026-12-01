@@ -25,6 +25,15 @@ import {
   provincePathData,
   shortProvinceLabel,
 } from './utils/impactMap.js'
+import {
+  buildCantonImpactMap,
+  cantonImpactValue,
+  cantonLabelPoint,
+  cantonMapBounds,
+  cantonPathData,
+  cantonProjection,
+  provinceCantons,
+} from './utils/cantonImpactMap.js'
 
 const API_ENV = import.meta.env.VITE_API_ENV || 'local'
 const API_LOCAL_URL = import.meta.env.VITE_API_LOCAL_URL || 'http://localhost:5000'
@@ -1418,6 +1427,13 @@ function App() {
   const provinceImpactSummary = useMemo(() => buildProvinceImpactMap(isProvincialSitrep
     ? [{ Provincia: selectedProvinceName, ImpactadasPersonas: items.reduce((total, row) => total + n(row?.ImpactadasPersonas), 0) }]
     : items), [items, isProvincialSitrep, selectedProvinceName])
+  const provincialCantonMap = useMemo(() => {
+    if (!isProvincialSitrep || !selectedProvinceName) return null
+    const cantons = provinceCantons(selectedProvinceName)
+    const summary = buildCantonImpactMap(items)
+    const project = cantonProjection(cantonMapBounds(cantons))
+    return { cantons, summary, project }
+  }, [isProvincialSitrep, items, selectedProvinceName])
   const detailMaxEvents = useMemo(() => Math.max(0, ...items.map((row) => n(row?.NumeroEventos))), [items])
   const tipoLluviasRowsOrdered = useMemo(() => sortByNumeroEventosDesc(tipoLluviasItems), [tipoLluviasItems])
   const section3Cols = useMemo(() => {
@@ -1558,13 +1574,14 @@ function App() {
   const section6Cols = useMemo(
     () =>
       buildDynamicCols(asistenciaItems, [
-        'Provincias',
-        'Provincia',
+        ...(isProvincialSitrep ? ['Canton'] : ['Provincias', 'Provincia']),
         'Familias Beneficiadas',
         'Personas Beneficiadas',
         'Total Bienes',
-      ]),
-    [asistenciaItems]
+      ])
+        .filter(([key]) => !isProvincialSitrep || !['Provincias', 'Provincia'].includes(key))
+        .map(([key, label]) => [key, key === 'Canton' ? 'Cantón' : label]),
+    [asistenciaItems, isProvincialSitrep]
   )
   const section6Rows = useMemo(() => {
     const sorted = [...asistenciaItems].sort((a, b) => n(b?.['Total Bienes']) - n(a?.['Total Bienes']))
@@ -1741,13 +1758,14 @@ function App() {
   const section6SNDGIRDCols = useMemo(
     () =>
       buildDynamicCols(asistenciaSNDGIRDItems, [
-        'Provincias',
-        'Provincia',
+        ...(isProvincialSitrep ? ['Canton'] : ['Provincias', 'Provincia']),
         'Familias Beneficiadas',
         'Personas Beneficiadas',
         'Total Bienes',
-      ]),
-    [asistenciaSNDGIRDItems]
+      ])
+        .filter(([key]) => !isProvincialSitrep || !['Provincias', 'Provincia'].includes(key))
+        .map(([key, label]) => [key, key === 'Canton' ? 'Cantón' : label]),
+    [asistenciaSNDGIRDItems, isProvincialSitrep]
   )
   const section6SNDGIRDRows = useMemo(() => {
     const sorted = [...asistenciaSNDGIRDItems].sort((a, b) => n(b?.['Total Bienes']) - n(a?.['Total Bienes']))
@@ -3464,8 +3482,30 @@ function App() {
                 <div className="province-impact-section">
                   <div className="province-impact-comparison">
                     <div className="province-impact-map-panel">
-                      <svg className="impact-map-svg" viewBox="0 0 600 600" role="img" aria-label="Mapa de personas impactadas por provincia">
-                        {ECUADOR_PROVINCES.map((province) => {
+                      <svg className="impact-map-svg" viewBox="0 0 600 600" role="img" aria-label={isProvincialSitrep ? `Mapa cantonal de ${selectedProvinceName}` : 'Mapa de personas impactadas por provincia'}>
+                        {isProvincialSitrep && provincialCantonMap
+                          ? provincialCantonMap.cantons.map((canton) => {
+                            const value = cantonImpactValue(provincialCantonMap.summary, canton.name)
+                            const fill = impactColor(value, provincialCantonMap.summary.maximum, value !== undefined).hex
+                            const [labelX, labelY] = cantonLabelPoint(canton, provincialCantonMap.project)
+                            return (
+                              <g key={`mapa-canton-${canton.id}`}>
+                                <path
+                                  d={cantonPathData(canton, provincialCantonMap.project)}
+                                  fill={fill}
+                                  fillRule="evenodd"
+                                  stroke="#3f4b3f"
+                                  strokeWidth="1.1"
+                                >
+                                  <title>{`${canton.name}: ${value === undefined ? 'sin datos' : `${formatInt(value)} personas impactadas`}`}</title>
+                                </path>
+                                <text className="impact-map-label canton-impact-map-label" x={labelX} y={labelY}>
+                                  {canton.name.toUpperCase()}
+                                </text>
+                              </g>
+                            )
+                          })
+                          : ECUADOR_PROVINCES.map((province) => {
                           const value = provinceImpactValue(provinceImpactSummary, province.name)
                           const fill = impactColor(value, provinceImpactSummary.maximum, value !== undefined).hex
                           return (

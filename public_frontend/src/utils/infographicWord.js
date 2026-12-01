@@ -5,6 +5,7 @@ import {
 import { ShapeGroupRun, ShapeRun } from 'docx/shapes'
 import { buildMunicipalCoeSummary, uniqueActiveCoeRows } from './coeConfig.js'
 import { buildProvinceImpactMap, ECUADOR_PROVINCES, impactColor, impactLegend, provinceImpactValue, provincePathData, shortProvinceLabel } from './impactMap.js'
+import { buildCantonImpactMap, cantonImpactValue, cantonLabelPoint, cantonMapBounds, cantonPathData, cantonProjection, provinceCantons } from './cantonImpactMap.js'
 
 const C = { navy: '1F3C69', dark: '092A5B', blue: '3167B0', pale: 'DDE6F4', orange: 'F17121', red: 'EC1822', gray: '6C7582', white: 'FFFFFF', black: '141920', line: 'CDD6E2' }
 const NONE = Object.fromEntries(['top', 'bottom', 'left', 'right', 'insideHorizontal', 'insideVertical'].map((side) => [side, { style: BorderStyle.NONE, size: 0, color: C.white }]))
@@ -79,13 +80,21 @@ function infographicFooter(landscape) {
     footerCell([image(landscape, 390, 28)], 6000),
   ]], [3500, 6500, 6000])] })
 }
-async function generateImpactMap(items) {
+async function generateImpactMap(options) {
   return canvasPng(1600, 1080, (ctx) => {
-    const summary = buildProvinceImpactMap(items); const scale = 2.1; const offsetX = 30; const offsetY = -80
-    ctx.save(); ctx.translate(offsetX, offsetY); ctx.scale(scale, scale); ctx.lineJoin = 'round'
-    ECUADOR_PROVINCES.forEach((province) => { const value = provinceImpactValue(summary, province.name); ctx.fillStyle = impactColor(value, summary.maximum, value !== undefined).hex; ctx.strokeStyle = '#536275'; ctx.lineWidth = 0.75; const path = new Path2D(provincePathData(province)); ctx.fill(path, 'evenodd'); ctx.stroke(path) })
-    ECUADOR_PROVINCES.forEach((province) => { const [x, y] = province.label; chartFont(ctx, province.name.includes('Santo Domingo') ? 6 : 7.3, true, '#263448'); ctx.textAlign = 'center'; ctx.fillText(shortProvinceLabel(province.name), x, y) })
-    ctx.restore()
+    if (options.reportScope === 'provincial') {
+      const cantons = provinceCantons(options.provinceName); const summary = buildCantonImpactMap(options.items); const project = cantonProjection(cantonMapBounds(cantons), 1050, 1050, 45)
+      ctx.save(); ctx.translate(10, 10); ctx.lineJoin = 'round'
+      cantons.forEach((canton) => { const value = cantonImpactValue(summary, canton.name); ctx.fillStyle = impactColor(value, summary.maximum, value !== undefined).hex; ctx.strokeStyle = '#536275'; ctx.lineWidth = 2; const path = new Path2D(cantonPathData(canton, project)); ctx.fill(path, 'evenodd'); ctx.stroke(path) })
+      cantons.forEach((canton) => { const [x, y] = cantonLabelPoint(canton, project); chartFont(ctx, 13, true, '#263448'); ctx.textAlign = 'center'; ctx.fillText(canton.name.toUpperCase(), x, y, 130) })
+      ctx.restore()
+    } else {
+      const summary = buildProvinceImpactMap(options.items); const scale = 2.1; const offsetX = 30; const offsetY = -80
+      ctx.save(); ctx.translate(offsetX, offsetY); ctx.scale(scale, scale); ctx.lineJoin = 'round'
+      ECUADOR_PROVINCES.forEach((province) => { const value = provinceImpactValue(summary, province.name); ctx.fillStyle = impactColor(value, summary.maximum, value !== undefined).hex; ctx.strokeStyle = '#536275'; ctx.lineWidth = 0.75; const path = new Path2D(provincePathData(province)); ctx.fill(path, 'evenodd'); ctx.stroke(path) })
+      ECUADOR_PROVINCES.forEach((province) => { const [x, y] = province.label; chartFont(ctx, province.name.includes('Santo Domingo') ? 6 : 7.3, true, '#263448'); ctx.textAlign = 'center'; ctx.fillText(shortProvinceLabel(province.name), x, y) })
+      ctx.restore()
+    }
     const legendX = 1080; const legendY = 740; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#8fb1d8'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(legendX, legendY, 390, 310, 14); ctx.fill(); ctx.stroke(); chartFont(ctx, 25, true, '#1f3c69'); ctx.textAlign = 'left'; ctx.fillText('Escala de afectación', legendX + 24, legendY + 38); chartFont(ctx, 20, true, '#1f3c69'); ctx.fillText('(Población impactada)', legendX + 24, legendY + 67)
     impactLegend().forEach((entry, index) => { const y = legendY + 88 + index * 35; ctx.fillStyle = entry.color.hex; ctx.fillRect(legendX + 24, y, 54, 24); ctx.strokeStyle = '#d5dde8'; ctx.strokeRect(legendX + 24, y, 54, 24); chartFont(ctx, 17, false, '#1f3c69'); ctx.fillText(entry.label, legendX + 92, y + 18) })
   })
@@ -280,7 +289,7 @@ function pageTwo(options, g, assets) {
 
 export async function buildInfographicWord(options = {}) {
   const data = { items: [], tipoLluviasItems: [], asistenciaItems: [], asistenciaSNDGIRDItems: [], alojamientosItems: [], nationalCoeItems: [], provincialCoeItems: [], municipalCoeItems: [], parishCoeItems: [], alertDeclarations: [], emergencyDeclarations: [], ...options }
-  const [assets, map, donut, province, sngr, system, footerLandscape] = await Promise.all([loadAssets(), generateImpactMap(data.items), generateEventDonut(data.tipoLluviasItems), generateProvinceChart(data.items), generateAssistanceChart(data.asistenciaItems, '#f17121'), generateAssistanceChart(data.asistenciaSNDGIRDItems, '#559ad3'), generateFooterLandscape()]); const g = { map, donut, province, sngr, system }
+  const [assets, map, donut, province, sngr, system, footerLandscape] = await Promise.all([loadAssets(), generateImpactMap(data), generateEventDonut(data.tipoLluviasItems), generateProvinceChart(data.items), generateAssistanceChart(data.asistenciaItems, '#f17121'), generateAssistanceChart(data.asistenciaSNDGIRDItems, '#559ad3'), generateFooterLandscape()]); const g = { map, donut, province, sngr, system }
   const page = { size: { width: 16838, height: 11906 }, margin: { top: 120, right: 180, bottom: 240, left: 180, header: 0, footer: 50, gutter: 0 } }
   const footer = infographicFooter(footerLandscape)
   const pageBreak = new Paragraph({ spacing: { before: 0, after: 0, line: 1 }, children: [new PageBreak()] })
