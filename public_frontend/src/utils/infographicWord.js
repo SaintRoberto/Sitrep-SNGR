@@ -194,17 +194,17 @@ function secondaryMetrics(options, assets) {
   return fixedRowTable(metrics.map((metric) => metricCell(options, assets, metric, 1583)), [1583, 1583, 1583, 1583, 1583, 1585], 1070)
 }
 function provinceTable(options) {
-  const rows = options.items.map((row) => [String(row?.Provincia || '').replace(/Santo Domingo de (los|Los) Ts[aá]chilas/i, 'Santo Domingo'), n(row?.Fallecidos), n(row?.ImpactadasPersonas), n(row?.AfectadosViviendas), n(row?.DestruidosViviendas), n(row?.AfectadosKilometros)]).filter((row) => row[0]).sort((a, b) => b[2] - a[2])
-  const data = [['Provincia', 'Fallecidas', 'Impactadas', 'Viv. afect.', 'Viv. destr.', 'Km vías'], ...rows.map((row) => row.map((value, i) => i === 0 ? value : i === 5 ? fmt(value, true) : fmt(value))), ['Total', ...[1, 2, 3, 4].map((i) => fmt(rows.reduce((total, row) => total + row[i], 0))), fmt(rows.reduce((total, row) => total + row[5], 0), true)]]; const widths = [1250, 550, 800, 800, 800, 800]
-  const maximumImpact = Math.max(1, ...rows.map((row) => row[2]))
+  const rows = options.items.map((row) => [String(row?.Provincia || '').replace(/Santo Domingo de (los|Los) Ts[aá]chilas/i, 'Santo Domingo'), n(row?.Fallecidos), n(row?.EstimadasPersonas), n(row?.EstimadasFamilias), n(row?.EstimadasViviendas), n(row?.ImpactadasPersonas), n(row?.AfectadosViviendas), n(row?.DestruidosViviendas), n(row?.AfectadosKilometros)]).filter((row) => row[0]).sort((a, b) => b[5] - a[5])
+  const data = [['Provincia', 'Fallec.', 'Est. pers.', 'Est. fam.', 'Est. viv.', 'Impact.', 'Viv. afect.', 'Viv. destr.', 'Km vías'], ...rows.map((row) => row.map((value, i) => i === 0 ? value : i === 8 ? fmt(value, true) : fmt(value))), ['Total', ...[1, 2, 3, 4, 5, 6, 7].map((i) => fmt(rows.reduce((total, row) => total + row[i], 0))), fmt(rows.reduce((total, row) => total + row[8], 0), true)]]; const widths = [1050, 450, 500, 500, 500, 600, 500, 500, 400]
+  const maximumImpact = Math.max(1, ...rows.map((row) => row[5]))
   const impactFill = (value) => {
     const intensity = Math.max(0, Math.min(1, n(value) / maximumImpact)); const start = [255, 249, 238]; const end = [248, 181, 51]
     return start.map((channel, index) => Math.round(channel + (end[index] - channel) * intensity).toString(16).padStart(2, '0')).join('').toUpperCase()
   }
   return table(data.map((row, ri) => row.map((value, ci) => {
-    const isTotal = ri === data.length - 1; const isImpactBody = ci === 2 && ri > 0 && !isTotal
-    const fill = isTotal ? C.blue : isImpactBody ? impactFill(rows[ri - 1][2]) : ri % 2 ? C.white : 'F1F6FC'
-    return cell([p([run(value, { bold: ri === 0 || isTotal, color: isTotal ? C.white : C.black, size: 11 })], { align: ri === 0 || ci ? AlignmentType.CENTER : AlignmentType.LEFT })], { width: widths[ci], fill, margin: 15 })
+    const isTotal = ri === data.length - 1; const isImpactBody = ci === 5 && ri > 0 && !isTotal
+    const fill = isTotal ? C.blue : isImpactBody ? impactFill(rows[ri - 1][5]) : ri % 2 ? C.white : 'F1F6FC'
+    return cell([p([run(value, { bold: ri === 0 || isTotal, color: isTotal ? C.white : C.black, size: 10 })], { align: ri === 0 || ci ? AlignmentType.CENTER : AlignmentType.LEFT })], { width: widths[ci], fill, margin: 12 })
   })), widths)
 }
 function hydro(options) {

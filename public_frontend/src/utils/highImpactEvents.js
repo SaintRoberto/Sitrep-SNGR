@@ -1,3 +1,29 @@
+export function normalizeHighImpactZone(value) {
+  const zone = String(value ?? '').trim() || 'Sin zona'
+  return /^(?:zona\s*)?5\s*[-–—]\s*8$/i.test(zone) ? '8' : zone
+}
+
+export function groupHighImpactEventsByZone(events = []) {
+  const zones = new Map()
+  events.forEach((event) => {
+    const zone = normalizeHighImpactZone(event?.Zona)
+    if (!zones.has(zone)) zones.set(zone, [])
+    zones.get(zone).push(event)
+  })
+  const zoneNumber = (zone) => {
+    const match = String(zone).match(/\d+/)
+    return match ? Number(match[0]) : Number.POSITIVE_INFINITY
+  }
+  return [...zones.entries()].sort(([left], [right]) => (
+    zoneNumber(left) - zoneNumber(right)
+    || String(left).localeCompare(String(right), 'es', { numeric: true })
+  ))
+}
+
+export function sortHighImpactEventsByZone(events = []) {
+  return groupHighImpactEventsByZone(events).flatMap(([, zoneEvents]) => zoneEvents)
+}
+
 export function cleanHighImpactResponseLines(value) {
   const lines = String(value ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
   const activitiesIndex = lines.findIndex((line) => /^actividades de ejecuci[oó]n\s*:/i.test(line))

@@ -6,7 +6,9 @@ from ..services.afectaciones_service import (
     get_eventos_no_por_lluvias,
     get_eventos_por_incendios,
     get_eventos_por_lluvias,
+    get_eventos_por_lluvias_provincial,
     get_eventos_por_tipo_lluvias,
+    get_eventos_por_tipo_lluvias_provincial,
     test_db_connection,
     get_asistencia_humanitaria_por_lluvias,
     get_eventos_por_lluvias_lluvias_total_por_dpa,
@@ -22,6 +24,8 @@ from ..services.afectaciones_service import (
     get_declaratorias_emergencia_por_lluvias,
     get_coes_por_lluvias,
     get_eventos_alto_impacto_por_lluvias,
+    get_eventos_alto_impacto_detalle2_provincial,
+    get_asistencia_humanitaria_evento_provincial,
     get_actividades_evento_por_lluvias,
 )
 from ..services.consolidado_service import (
@@ -170,6 +174,24 @@ def eventos_por_lluvias():
         return jsonify({"error": "Database query failed", "details": error.details}), 500
 
 
+@public_bp.get("/sitrep-provincial/eventos-por-lluvias")
+@require_api_key
+def eventos_por_lluvias_provincial():
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
+    if provincia_id is None:
+        return jsonify({"error": "ProvinciaID is required"}), 400
+    desde, hasta, error_response, status_code = _parse_sitrep_date_range()
+    if error_response is not None:
+        return error_response, status_code
+    try:
+        data = get_eventos_por_lluvias_provincial(desde, hasta, provincia_id)
+        return jsonify({"total": len(data), "items": data}), 200
+    except AfectacionesServiceError as error:
+        return jsonify({"error": "Database query failed", "details": error.details}), 500
+
+
 @public_bp.get("/eventos-no-por-lluvias")
 @require_api_key
 def eventos_no_por_lluvias():
@@ -274,6 +296,24 @@ def eventos_por_tipo_lluvias():
         return jsonify({"error": "Database query failed", "details": error.details}), 500
 
 
+@public_bp.get("/sitrep-provincial/eventos-por-tipo-lluvias")
+@require_api_key
+def eventos_por_tipo_lluvias_provincial():
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
+    if provincia_id is None:
+        return jsonify({"error": "ProvinciaID is required"}), 400
+    desde, hasta, error_response, status_code = _parse_sitrep_date_range()
+    if error_response is not None:
+        return error_response, status_code
+    try:
+        data = get_eventos_por_tipo_lluvias_provincial(desde, hasta, provincia_id)
+        return jsonify({"total": len(data), "items": data}), 200
+    except AfectacionesServiceError as error:
+        return jsonify({"error": "Database query failed", "details": error.details}), 500
+
+
 @public_bp.get("/asistencia-humanitaria-por-lluvias")
 @require_api_key
 def asistencia_humanitaria_por_lluvias():
@@ -333,12 +373,15 @@ def eventos_por_lluvias_total_por_dpa():
       500:
         description: Error en base de datos
     """
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
     desde, hasta, error_response, status_code = _parse_sitrep_date_range()
     if error_response is not None:
         return error_response, status_code
 
     try:
-        data = get_eventos_por_lluvias_lluvias_total_por_dpa(desde, hasta)
+        data = get_eventos_por_lluvias_lluvias_total_por_dpa(desde, hasta, provincia_id)
         return jsonify({"total": len(data), "items": data}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": "Database query failed", "details": error.details}), 500
@@ -402,12 +445,15 @@ def eventos_por_lluvias_km_vias_por_categoria():
     500:
       description: Error en base de datos
   """
+  provincia_id, error_response, status_code = _parse_provincia_id_optional()
+  if error_response is not None:
+      return error_response, status_code
   desde, hasta, error_response, status_code = _parse_sitrep_date_range()
   if error_response is not None:
       return error_response, status_code
 
   try:
-      data = get_eventos_por_lluvias_km_vias_por_categoria(desde, hasta)
+      data = get_eventos_por_lluvias_km_vias_por_categoria(desde, hasta, provincia_id)
       return jsonify({"total": len(data), "items": data}), 200
   except AfectacionesServiceError as error:
       return jsonify({"error": "Database query failed", "details": error.details}), 500
@@ -431,12 +477,15 @@ def alojamientos_temporales_abiertos_por_lluvias():
       500:
         description: Error en base de datos
     """
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
     desde, hasta, error_response, status_code = _parse_sitrep_date_range()
     if error_response is not None:
         return error_response, status_code
 
     try:
-        data = get_alojamientos_temporales_abiertos_por_lluvias(desde, hasta)
+        data = get_alojamientos_temporales_abiertos_por_lluvias(desde, hasta, provincia_id)
         return jsonify({"items": data}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": "Database query failed", "details": error.details}), 500
@@ -460,12 +509,15 @@ def alojamientos_temporales_cerrados_por_lluvias():
       500:
         description: Error en base de datos
     """
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
     desde, hasta, error_response, status_code = _parse_sitrep_date_range()
     if error_response is not None:
         return error_response, status_code
 
     try:
-        data = get_alojamientos_temporales_cerrados_por_lluvias(desde, hasta)
+        data = get_alojamientos_temporales_cerrados_por_lluvias(desde, hasta, provincia_id)
         return jsonify({"items": data}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": "Database query failed", "details": error.details}), 500
@@ -475,12 +527,15 @@ def alojamientos_temporales_cerrados_por_lluvias():
 @require_api_key
 def alojamientos_temporales_implementados_por_lluvias():
     """Lista alojamientos temporales implementados por lluvias."""
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
     desde, hasta, error_response, status_code = _parse_sitrep_date_range()
     if error_response is not None:
         return error_response, status_code
 
     try:
-        data = get_alojamientos_temporales_implementados_por_lluvias(desde, hasta)
+        data = get_alojamientos_temporales_implementados_por_lluvias(desde, hasta, provincia_id)
         return jsonify({"total": len(data), "items": data}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": "Database query failed", "details": error.details}), 500
@@ -818,20 +873,26 @@ def eventos_lluvias_total_por_mes():
       500:
         description: Error en base de datos
     """
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
     desde, hasta, error_response, status_code = _parse_sitrep_date_range()
     if error_response is not None:
         return error_response, status_code
 
     try:
-        data = get_eventos_lluvias_total_por_mes(desde, hasta)
+        data = get_eventos_lluvias_total_por_mes(desde, hasta, provincia_id)
         return jsonify({"total": len(data), "items": data}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": "Database query failed", "details": error.details}), 500
 
 
 def _cuerpos_hidricos_response(estado):
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
     try:
-        data = get_cuerpos_hidricos_por_estado(estado)
+        data = get_cuerpos_hidricos_por_estado(estado, provincia_id)
         return jsonify({"total": len(data), "items": data}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": "Database query failed", "details": error.details}), 500
@@ -854,12 +915,15 @@ def cuerpos_hidricos_tendencia_a_aumentar_por_lluvias():
 @public_bp.get("/niveles-alerta-por-lluvias")
 @require_api_key
 def niveles_alerta_por_lluvias():
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
     desde, hasta, error_response, status_code = _parse_sitrep_date_range()
     if error_response is not None:
         return error_response, status_code
 
     try:
-        data = get_niveles_alerta_por_lluvias(desde, hasta)
+        data = get_niveles_alerta_por_lluvias(desde, hasta, provincia_id)
         return jsonify({"total": len(data), "items": data}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": "Database query failed", "details": error.details}), 500
@@ -868,12 +932,15 @@ def niveles_alerta_por_lluvias():
 @public_bp.get("/declaratorias-emergencia-por-lluvias")
 @require_api_key
 def declaratorias_emergencia_por_lluvias():
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
     desde, hasta, error_response, status_code = _parse_sitrep_date_range()
     if error_response is not None:
         return error_response, status_code
 
     try:
-        data = get_declaratorias_emergencia_por_lluvias(desde, hasta)
+        data = get_declaratorias_emergencia_por_lluvias(desde, hasta, provincia_id)
         return jsonify({"total": len(data), "items": data}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": "Database query failed", "details": error.details}), 500
@@ -895,12 +962,15 @@ def coes_activados_por_lluvias():
             "error": "tipo must be one of COE-N, COE-P, COE-M or COE Parroquial"
         }), 400
 
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
     desde, hasta, error_response, status_code = _parse_sitrep_date_range()
     if error_response is not None:
         return error_response, status_code
 
     try:
-        data = get_coes_por_lluvias(desde, hasta, nivel)
+        data = get_coes_por_lluvias(desde, hasta, nivel, provincia_id)
         return jsonify({"tipo": nivel, "total": len(data), "items": data}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": str(error), "details": error.details}), 500
@@ -909,6 +979,9 @@ def coes_activados_por_lluvias():
 @public_bp.get("/eventos-alto-impacto-por-lluvias")
 @require_api_key
 def eventos_alto_impacto_por_lluvias():
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
     desde, hasta, error_response, status_code = _parse_sitrep_date_range()
     if error_response is not None:
         return error_response, status_code
@@ -925,8 +998,67 @@ def eventos_alto_impacto_por_lluvias():
             return jsonify({"error": "cantidad must be greater than zero"}), 400
 
     try:
-        data = get_eventos_alto_impacto_por_lluvias(desde, hasta, cantidad)
+        data = get_eventos_alto_impacto_por_lluvias(desde, hasta, cantidad, provincia_id)
         return jsonify({"cantidad": cantidad, "total": len(data), "items": data}), 200
+    except AfectacionesServiceError as error:
+        return jsonify({"error": str(error), "details": error.details}), 500
+
+
+def _parse_positive_cantidad(default=15):
+    cantidad_raw = (request.args.get("cantidad") or "").strip()
+    if not cantidad_raw:
+        return default, None, None
+    try:
+        cantidad = int(cantidad_raw)
+    except ValueError:
+        return None, jsonify({"error": "cantidad must be an integer"}), 400
+    if cantidad < 1:
+        return None, jsonify({"error": "cantidad must be greater than zero"}), 400
+    return cantidad, None, None
+
+
+@public_bp.get("/sitrep-provincial-lluvias/detalle2")
+@require_api_key
+def detalle2_sitrep_provincial_lluvias():
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
+    if provincia_id is None:
+        return jsonify({"error": "ProvinciaID is required"}), 400
+    desde, hasta, error_response, status_code = _parse_sitrep_date_range()
+    if error_response is not None:
+        return error_response, status_code
+    cantidad, error_response, status_code = _parse_positive_cantidad()
+    if error_response is not None:
+        return error_response, status_code
+    try:
+        data = get_eventos_alto_impacto_detalle2_provincial(
+            desde, hasta, cantidad, provincia_id
+        )
+        return jsonify({"cantidad": cantidad, "total": len(data), "items": data}), 200
+    except AfectacionesServiceError as error:
+        return jsonify({"error": str(error), "details": error.details}), 500
+
+
+@public_bp.get("/sitrep-provincial-lluvias/asistencia-evento")
+@require_api_key
+def asistencia_evento_sitrep_provincial_lluvias():
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
+    if provincia_id is None:
+        return jsonify({"error": "ProvinciaID is required"}), 400
+    desde, hasta, error_response, status_code = _parse_sitrep_date_range()
+    if error_response is not None:
+        return error_response, status_code
+    donante = (request.args.get("donante") or "SNGR").strip()
+    if not donante or len(donante) > 10:
+        return jsonify({"error": "donante is required and must contain at most 10 characters"}), 400
+    try:
+        data = get_asistencia_humanitaria_evento_provincial(
+            desde, hasta, donante, provincia_id
+        )
+        return jsonify({"donante": donante, "total": len(data), "items": data}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": str(error), "details": error.details}), 500
 
@@ -938,8 +1070,12 @@ def actividades_evento_alto_impacto_por_lluvias(evento_adverso_id):
     if evento_adverso_id < 1:
         return jsonify({"error": "evento_adverso_id must be greater than zero"}), 400
 
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
+
     try:
-        data = get_actividades_evento_por_lluvias(evento_adverso_id)
+        data = get_actividades_evento_por_lluvias(evento_adverso_id, provincia_id)
         return jsonify({
             "evento_adverso_id": evento_adverso_id,
             "total": len(data),

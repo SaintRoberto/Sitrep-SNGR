@@ -4,11 +4,15 @@ import { exportEventosLluviasPdf } from './utils/pdfReport'
 import { exportEventosLluviasWord } from './utils/wordReport.js'
 import { exportInfographicPdf } from './utils/infographicPdf.js'
 import { exportInfographicWord } from './utils/infographicWord.js'
+import { exportProvincialSitrepPdf } from './utils/provincialPdfReport.js'
+import { exportProvincialSitrepWord } from './utils/provincialWordReport.js'
+import { exportProvincialInfographicPdf } from './utils/provincialInfographicPdf.js'
+import { exportProvincialInfographicWord } from './utils/provincialInfographicWord.js'
 import { exportReport24InfographicPdf } from './utils/report24InfographicPdf.js'
 import { exportWaterBodiesPdf } from './utils/waterBodiesPdf.js'
 import { processHydrometeorologyPdf } from './utils/hydrometeorologyPdf.js'
 import { buildMunicipalCoeSummary, coeActivationClass, uniqueActiveCoeRows } from './utils/coeConfig.js'
-import { highImpactEventMetaText, highImpactResponseActionGroups } from './utils/highImpactEvents.js'
+import { groupHighImpactEventsByZone, highImpactEventMetaText, highImpactResponseActionGroups } from './utils/highImpactEvents.js'
 import {
   buildProvinceImpactMap,
   ECUADOR_PROVINCES,
@@ -33,9 +37,11 @@ const API_BASE_URL = API_ENV === 'prod' ? API_PROD_URL : API_LOCAL_URL
 
 const ENDPOINTS = {
   lluvias: '/api/public/eventos-por-lluvias',
+  lluviasProvincial: '/api/public/sitrep-provincial/eventos-por-lluvias',
   noLluvias: '/api/public/eventos-no-por-lluvias',
   incendios: '/api/public/eventos-por-incendios-forestales',
   tipoLluvias: '/api/public/eventos-por-tipo-lluvias',
+  tipoLluviasProvincial: '/api/public/sitrep-provincial/eventos-por-tipo-lluvias',
   lluviasTotalPorDpa: '/api/public/eventos-por-lluvias-total-por-dpa',
   asistenciaHumanitariaLluvias: '/api/public/asistencia-humanitaria-por-sngr-por-lluvias',
   alojamientosTemporalesLluvias: '/api/public/alojamientos-temporales-abiertos-por-lluvias',
@@ -52,6 +58,8 @@ const ENDPOINTS = {
   coesActivadosLluvias: '/api/public/coes-activados-por-lluvias',
   eventosAltoImpactoLluvias: '/api/public/eventos-alto-impacto-por-lluvias',
   actividadesEventoAltoImpactoLluvias: '/api/public/eventos-alto-impacto-por-lluvias',
+  detalle2SitrepProvincialLluvias: '/api/public/sitrep-provincial-lluvias/detalle2',
+  asistenciaEventoSitrepProvincialLluvias: '/api/public/sitrep-provincial-lluvias/asistencia-evento',
 }
 
 
@@ -97,6 +105,11 @@ const COE_PROVINCIAL_COLS = [
   ['__no__', 'Nro.'], ['Provincia', 'Provincia'], ['FechaInicial', 'Fecha de activación'], ['Estado', 'Estado'],
 ]
 
+const COE_CANTONAL_DETAIL_COLS = [
+  ['__no__', 'Nro.'], ['Canton', 'Cantón'], ['FechaInicial', 'Fecha de activación'],
+  ['FechaCierre', 'Fecha de cierre'], ['Estado', 'Estado'],
+]
+
 const COPAE_COLS = [
   ['__no__', 'Nro.'], ['Provincia', 'Provincia'], ['Canton', 'Cantón'], ['Parroquia', 'Parroquia'],
   ['FechaInicial', 'Fecha de activación'], ['Estado', 'Estado'],
@@ -112,6 +125,9 @@ const DETAIL_COLS = [
   ['__no__', 'No.'],
   ['Provincia', 'Provincia'],
   ['NumeroEventos', 'Nro. Eventos'],
+  ['EstimadasPersonas', 'Personas Estimadas'],
+  ['EstimadasFamilias', 'Familias Estimadas'],
+  ['EstimadasViviendas', 'Viviendas Estimadas'],
   ['Fallecidos', 'Personas Fallecidas'],
   ['Heridos', 'Personas Heridas'],
   ['ImpactadasPersonas', 'Personas Impactadas'],
@@ -145,6 +161,9 @@ const DETAIL_COLS = [
 
 const INDICATOR_ICON_FILES = {
   ImpactadasPersonas: 'total personas.png',
+  EstimadasPersonas: 'total personas.png',
+  EstimadasFamilias: '05 familias afectadas.png',
+  EstimadasViviendas: 'vivienda afectada.png',
   Extraviados: '03 personas desaparecidas2.png',
   Fallecidos: '01 persona fallecida.png',
   Heridos: '02 personas heridas.png',
@@ -240,7 +259,7 @@ const MESES_ORDENADOS = [
 ]
 
 const MES_RANK = new Map(MESES_ORDENADOS.map((mes, idx) => [mes.toLowerCase(), idx]))
-const ASSISTANCE_HIDDEN_KEYS = new Set(['ProvinciaID'])
+const ASSISTANCE_HIDDEN_KEYS = new Set(['ProvinciaID', 'CantonID'])
 
 const PROVINCE_FIELD_KEYS = ['Provincia', 'Provincias', 'provincia', 'provincias']
 
@@ -250,30 +269,87 @@ function rowProvince(row) {
     const value = String(row[key] ?? '').trim()
     if (value) return value
   }
+  // Los eventos de alto impacto no incluyen Provincia como campo separado:
+  // la primera parte de Ubicacion corresponde a la provincia.
+  const location = String(row.Ubicacion ?? row.ubicacion ?? '').trim()
+  if (location.includes('/')) return location.split('/')[0].trim()
   return ''
 }
 
-function filterRowsByProvince(rows, selectedProvince) {
+function selectedProvinceKeys(selectedProvinces) {
+  return new Set((Array.isArray(selectedProvinces) ? selectedProvinces : [selectedProvinces])
+    .map((province) => normalizeProvinceName(province))
+    .filter(Boolean))
+}
+
+function filterRowsByProvinces(rows, selectedProvinces) {
   const sourceRows = Array.isArray(rows) ? rows : []
-  const selectedKey = normalizeProvinceName(selectedProvince)
-  if (!selectedKey) return sourceRows
+  const selectedKeys = selectedProvinceKeys(selectedProvinces)
+  if (!selectedKeys.size) return sourceRows
   return sourceRows.filter((row) => {
     const value = rowProvince(row)
     if (!value) return false
     return value
       .split(/[,;/|]+/)
-      .some((province) => normalizeProvinceName(province) === selectedKey)
+      .some((province) => selectedKeys.has(normalizeProvinceName(province)))
   })
 }
 
-function filterApiDataByProvince(data, selectedProvince) {
+function filterApiDataByProvinces(data, selectedProvinces) {
   if (!data || typeof data !== 'object') return data
-  return { ...data, items: filterRowsByProvince(data.items, selectedProvince) }
+  return { ...data, items: filterRowsByProvinces(data.items, selectedProvinces) }
 }
 
-function provincialDpaTotals(selectedProvince, filteredMainItems) {
-  if (!selectedProvince) return null
-  return { TotalProvincias: filteredMainItems.length ? 1 : 0 }
+function selectedProvinceId(selectedProvinces) {
+  const selectedKey = normalizeProvinceName(selectedProvinces?.[0])
+  return ECUADOR_PROVINCES.find((province) => normalizeProvinceName(province.name) === selectedKey)?.id || ''
+}
+
+function filterRowsForScope(rows, selectedProvinces, provincialScope) {
+  const sourceRows = Array.isArray(rows) ? rows : []
+  if (!provincialScope) return filterRowsByProvinces(sourceRows, selectedProvinces)
+  // Los SP provinciales ya vienen filtrados y omiten el campo Provincia. Los
+  // endpoints nacionales auxiliares sí lo incluyen y todavía requieren filtro.
+  return sourceRows.some((row) => rowProvince(row))
+    ? filterRowsByProvinces(sourceRows, selectedProvinces)
+    : sourceRows
+}
+
+function rowTerritory(row, keys, locationIndex) {
+  for (const key of keys) {
+    const value = String(row?.[key] ?? '').trim()
+    if (value) return value
+  }
+  const locationParts = String(row?.Ubicacion ?? row?.ubicacion ?? '')
+    .split('/')
+    .map((part) => part.trim())
+  return locationParts[locationIndex] || ''
+}
+
+function provincialDpaTotals(selectedProvinces, filteredMainItems, filteredEventItems = []) {
+  const selectedKeys = selectedProvinceKeys(selectedProvinces)
+  if (!selectedKeys.size) return null
+  const provincesWithEvents = new Set()
+  const cantonsWithEvents = new Set()
+  const parishesWithEvents = new Set()
+  const dpaSourceItems = [...filteredMainItems, ...filteredEventItems]
+  dpaSourceItems.forEach((row) => {
+    rowProvince(row).split(/[,;/|]+/).forEach((province) => {
+      const provinceKey = normalizeProvinceName(province)
+      if (!selectedKeys.has(provinceKey)) return
+
+      provincesWithEvents.add(provinceKey)
+      const cantonKey = normalizeProvinceName(rowTerritory(row, ['Canton', 'CantonNombre'], 1))
+      const parishKey = normalizeProvinceName(rowTerritory(row, ['Parroquia', 'ParroquiaNombre'], 2))
+      if (cantonKey) cantonsWithEvents.add(`${provinceKey}|${cantonKey}`)
+      if (parishKey) parishesWithEvents.add(`${provinceKey}|${cantonKey}|${parishKey}`)
+    })
+  })
+  return {
+    TotalProvincias: provincesWithEvents.size,
+    TotalCantones: cantonsWithEvents.size,
+    TotalParroquias: parishesWithEvents.size,
+  }
 }
 
 function n(v) {
@@ -301,7 +377,7 @@ function withTotalsRow(columns, rows) {
       return
     }
 
-    if (key === 'Provincia' || key === 'Provincias') {
+    if (['Provincia', 'Provincias', 'Canton', 'Parroquia'].includes(key)) {
       totalRow[key] = 'Total'
       return
     }
@@ -364,7 +440,7 @@ function getPctClass(v, maximum) {
 function section3CellClass(row, key, maxProvinceEvents, maxEventTypePercentage) {
   if (row.__isTotal__) return ''
   if (row.__isPercentage__) {
-    if (['__no__', 'Provincia', '__total__'].includes(key)) return 'section3-percentage-edge'
+    if (['__no__', 'Provincia', 'Canton', 'Parroquia', '__total__'].includes(key)) return 'section3-percentage-edge'
     return getPctClass(row[key], maxEventTypePercentage)
   }
   return key === '__total__' ? getPctClass(row[key], maxProvinceEvents) : ''
@@ -372,8 +448,8 @@ function section3CellClass(row, key, maxProvinceEvents, maxEventTypePercentage) 
 
 function section3CellValue(row, key) {
   const value = row?.[key]
-  if (row.__isPercentage__ && !['__no__', 'Provincia'].includes(key)) return formatPctText(value)
-  if (!['__no__', 'Provincia'].includes(key)) return n(value) === 0 ? '-' : formatInt(value)
+  if (row.__isPercentage__ && !['__no__', 'Provincia', 'Canton', 'Parroquia'].includes(key)) return formatPctText(value)
+  if (!['__no__', 'Provincia', 'Canton', 'Parroquia'].includes(key)) return n(value) === 0 ? '-' : formatInt(value)
   return value ?? ''
 }
 
@@ -440,7 +516,7 @@ function shelterExcelColumnWidths(columns) {
   })
 }
 
-function buildPuntosImportantes(items, analysisRows, tipo, dpaTotals = null, desde = '', hasta = '') {
+function buildPuntosImportantes(items, analysisRows, tipo, dpaTotals = null, desde = '', hasta = '', entityKey = 'Provincia') {
   const totalEventosAnalysis = analysisRows.reduce((acc, row) => acc + n(row.NumeroEventos), 0)
   const totalEventosItems = items.reduce((acc, row) => acc + n(row.NumeroEventos), 0)
   const totalEventos = totalEventosAnalysis > 0 ? totalEventosAnalysis : totalEventosItems
@@ -479,9 +555,10 @@ function buildPuntosImportantes(items, analysisRows, tipo, dpaTotals = null, des
     ? rankedTypes.map((x) => `${x.label} (${formatPct(x.pct)}%)`).join(', ')
     : 'sin datos suficientes'
 
+  const entityLabel = entityKey === 'Canton' ? 'cantones' : 'provincias'
   const byProvincia = new Map()
   items.forEach((row) => {
-    const provincia = String(row.Provincia || '').trim()
+    const provincia = String(row?.[entityKey] || '').trim()
     if (!provincia) return
     const base = n(row.ImpactadasPersonas) || n(row.NumeroEventos)
     byProvincia.set(provincia, (byProvincia.get(provincia) || 0) + base)
@@ -493,10 +570,12 @@ function buildPuntosImportantes(items, analysisRows, tipo, dpaTotals = null, des
     .map(([provincia]) => provincia)
 
   return {
-    line1: `Desde el ${formatDateLong(desde)} hasta el ${formatDateLong(hasta)} se han registrado ${formatInt(totalEventos)} eventos por ${TIPO_LABELS[tipo] || 'evento'} afectando a ${formatInt(provincias)} provincias, ${formatInt(cantones)} cantones y ${formatInt(parroquias)} parroquias. Los eventos mas recurrentes corresponden a: ${typesText} entre los principales.`,
+    line1: entityKey === 'Canton'
+      ? `Desde el ${formatDateLong(desde)} hasta el ${formatDateLong(hasta)} se han registrado ${formatInt(totalEventos)} eventos por ${TIPO_LABELS[tipo] || 'evento'} afectando a ${formatInt(cantones)} cantones y ${formatInt(parroquias)} parroquias. Los eventos mas recurrentes corresponden a: ${typesText} entre los principales.`
+      : `Desde el ${formatDateLong(desde)} hasta el ${formatDateLong(hasta)} se han registrado ${formatInt(totalEventos)} eventos por ${TIPO_LABELS[tipo] || 'evento'} afectando a ${formatInt(provincias)} provincias, ${formatInt(cantones)} cantones y ${formatInt(parroquias)} parroquias. Los eventos mas recurrentes corresponden a: ${typesText} entre los principales.`,
     line2: topProvincias.length
-      ? `Durante el período seleccionado, las provincias con mayor impacto a la población son: ${topProvincias.join(', ')}.`
-      : 'Durante el período seleccionado no hay datos suficientes para identificar provincias con mayor impacto a la población.',
+      ? `Durante el período seleccionado, los ${entityLabel} con mayor impacto a la población son: ${topProvincias.join(', ')}.`
+      : `Durante el período seleccionado no hay datos suficientes para identificar ${entityLabel} con mayor impacto a la población.`,
   }
 }
 
@@ -539,10 +618,10 @@ function normalizeCategoriaVia(value) {
   return String(value || '').trim() || 'Sin categoria'
 }
 
-function buildDetalleAnalisis(rows) {
+function buildDetalleAnalisis(rows, entityKey = 'Provincia') {
   const byProvincia = new Map()
   rows.forEach((row) => {
-    const provincia = String(row.Provincia || '').trim()
+    const provincia = String(row?.[entityKey] || '').trim()
     if (!provincia) return
     const current = byProvincia.get(provincia) || { eventos: 0, impactadas: 0 }
     current.eventos += n(row.NumeroEventos)
@@ -556,13 +635,13 @@ function buildDetalleAnalisis(rows) {
     .slice(0, 8)
 
   if (!ranking.length) {
-    return 'No hay datos suficientes para generar el analisis del detalle de afectaciones por provincia.'
+    return `No hay datos suficientes para generar el analisis del detalle de afectaciones por ${entityKey === 'Canton' ? 'cantón' : 'provincia'}.`
   }
 
   const first = ranking[0]
   const rest = ranking.slice(1)
   const restText = rest.length ? `; seguido de ${rest.map((x) => `${x.provincia} (${formatInt(x.impactadas)} impactadas en ${formatInt(x.eventos)} eventos)`).join('; ')}.` : '.'
-  return `La provincia con mayor impacto es ${first.provincia} (${formatInt(first.impactadas)} personas impactadas en ${formatInt(first.eventos)} eventos)${restText}`
+  return `El ${entityKey === 'Canton' ? 'cantón' : 'territorio'} con mayor impacto es ${first.provincia} (${formatInt(first.impactadas)} personas impactadas en ${formatInt(first.eventos)} eventos)${restText}`
 }
 
 function escapeXml(value) {
@@ -813,6 +892,13 @@ function toDateTimeInputValue(date) {
   return `${year}-${month}-${day}T${hours}:${minutes}`
 }
 
+function subtractDaysFromDateTimeInput(value, days) {
+  const date = parseDateInput(value)
+  if (!date) return ''
+  date.setDate(date.getDate() - days)
+  return toDateTimeInputValue(date)
+}
+
 function parseDateInput(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(String(value || ''))
   if (!match) return null
@@ -944,6 +1030,20 @@ function WaterBodiesContent({ overflowedRows, risingRows }) {
   const renderTable = (rows, kind, title) => (
     rows.length > 0 && (
       <div className={`water-table-block ${kind}`}>
+        <div className="water-table-actions">
+          <button
+            type="button"
+            className="excel-export-button water-table-excel-button"
+            onClick={() => downloadExcelXml(
+              kind === 'overflowed' ? 'cuerpos_hidricos_desbordados.xml' : 'cuerpos_hidricos_tendencia_subir.xml',
+              kind === 'overflowed' ? 'CuerposDesbordados' : 'CuerposTendencia',
+              WATER_BODY_COLS,
+              rows.map((row) => ({ ...row, FechaNovedad: formatDateSpanishLong(row.FechaNovedad) }))
+            )}
+          >
+            Descargar Excel
+          </button>
+        </div>
         <div className="water-table-title">{formatInt(rows.length)} {title}</div>
         <div className="table-wrap">
           <table>
@@ -1026,12 +1126,88 @@ function buildWaterBodiesWhatsAppMessage(overflowedRows, risingRows, cutoff, aut
   ].join('\n')
 }
 
+function ProvinceMultiSelect({ value, onChange, disabled = false }) {
+  const detailsRef = useRef(null)
+  const selected = Array.isArray(value) ? value : []
+  const selectedSet = new Set(selected)
+  const summary = selected.length === 0
+    ? 'Todas las provincias'
+    : selected.length <= 2
+      ? selected.join(', ')
+      : `${selected.length} provincias seleccionadas`
+
+  const toggleProvince = (province) => {
+    onChange(selectedSet.has(province)
+      ? selected.filter((item) => item !== province)
+      : [...selected, province])
+  }
+
+  useEffect(() => {
+    const closeOnOutsideClick = (event) => {
+      if (!detailsRef.current?.contains(event.target)) detailsRef.current?.removeAttribute('open')
+    }
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') detailsRef.current?.removeAttribute('open')
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [])
+
+  return (
+    <div className="province-multiselect-field">
+      <span className="province-multiselect-label">Provincias</span>
+      <details
+        ref={detailsRef}
+        className={`province-multiselect${disabled ? ' disabled' : ''}`}
+        onClick={(event) => {
+          if (disabled) event.preventDefault()
+        }}
+      >
+        <summary aria-label={`Provincias: ${summary}`}>
+          <span className="province-multiselect-summary">{summary}</span>
+          {selected.length > 0 && <span className="province-multiselect-count">{selected.length}</span>}
+          <span className="province-multiselect-chevron" aria-hidden="true">⌄</span>
+        </summary>
+        <div className="province-multiselect-menu" role="group" aria-label="Seleccionar provincias">
+          <label className="province-checkbox-option all-provinces-option">
+            <input
+              type="checkbox"
+              checked={selected.length === 0}
+              onChange={() => onChange([])}
+            />
+            <span>Todas las provincias</span>
+          </label>
+          <div className="province-multiselect-divider" />
+          {[...ECUADOR_PROVINCES]
+            .sort((left, right) => left.name.localeCompare(right.name, 'es'))
+            .map((province) => (
+              <label className="province-checkbox-option" key={province.name}>
+                <input
+                  type="checkbox"
+                  checked={selectedSet.has(province.name)}
+                  onChange={() => toggleProvince(province.name)}
+                />
+                <span>{province.name}</span>
+              </label>
+            ))}
+        </div>
+      </details>
+    </div>
+  )
+}
+
 function App() {
   const maxSelectableDateTime = useMemo(() => toDateTimeInputValue(new Date()), [])
   const [tipo, setTipo] = useState('lluvias')
-  const [selectedProvince, setSelectedProvince] = useState('')
+  const [selectedProvinces, setSelectedProvinces] = useState([])
   const [reportOutputType, setReportOutputType] = useState('sitrep')
   const isReport24h = reportOutputType === 'report-24h'
+  const isProvincialSitrep = reportOutputType === 'sitrep-provincial'
+  const isSitrep = reportOutputType === 'sitrep' || isProvincialSitrep
   const [thematicReportType, setThematicReportType] = useState('water-bodies')
   const [sitrepNumber, setSitrepNumber] = useState('')
   const [highImpactEventCount, setHighImpactEventCount] = useState('')
@@ -1067,6 +1243,8 @@ function App() {
   const [coeMunicipalItems, setCoeMunicipalItems] = useState([])
   const [copaeItems, setCopaeItems] = useState([])
   const [eventosAltoImpactoItems, setEventosAltoImpactoItems] = useState([])
+  const [eventosDetalle2ProvincialItems, setEventosDetalle2ProvincialItems] = useState([])
+  const [asistenciaEventoProvincialItems, setAsistenciaEventoProvincialItems] = useState([])
   const [hydrometeorology, setHydrometeorology] = useState(null)
   const [hydrometeorologyFile, setHydrometeorologyFile] = useState('')
   const [hydrometeorologyLoading, setHydrometeorologyLoading] = useState(false)
@@ -1079,22 +1257,55 @@ function App() {
     const effectiveDesde = desdeOverride ?? desde
     if (effectiveDesde) params.set('desde', effectiveDesde)
     if (hasta) params.set('hasta', hasta)
+    if (isProvincialSitrep) {
+      const provinceId = selectedProvinceId(selectedProvinces)
+      if (provinceId) params.set('ProvinciaID', String(Number(provinceId)))
+    }
     const query = params.toString()
     return query ? `${base}?${query}` : base
-  }, [desde, hasta])
-  const requestUrl = useMemo(() => buildApiUrl(ENDPOINTS[tipo]), [buildApiUrl, tipo])
+  }, [desde, hasta, isProvincialSitrep, selectedProvinces])
+  const requestUrl = useMemo(() => buildApiUrl(
+    isProvincialSitrep && tipo === 'lluvias' ? ENDPOINTS.lluviasProvincial : ENDPOINTS[tipo]
+  ), [buildApiUrl, isProvincialSitrep, tipo])
   const buildHighImpactEventsUrl = useCallback(() => {
-    const url = buildApiUrl(ENDPOINTS.eventosAltoImpactoLluvias)
-    const count = selectedProvince ? '' : (highImpactEventCount.trim() || (isReport24h ? '' : '15'))
+    const highImpactDesde = isSitrep
+      ? subtractDaysFromDateTimeInput(hasta, 15)
+      : null
+    const url = buildApiUrl(ENDPOINTS.eventosAltoImpactoLluvias, highImpactDesde)
+    const count = isProvincialSitrep
+      ? (highImpactEventCount.trim() || '15')
+      : selectedProvinces.length ? '' : (highImpactEventCount.trim() || (isReport24h ? '' : '15'))
     if (!count) return url
     const separator = url.includes('?') ? '&' : '?'
     return `${url}${separator}cantidad=${encodeURIComponent(count)}`
-  }, [buildApiUrl, highImpactEventCount, isReport24h, selectedProvince])
+  }, [buildApiUrl, highImpactEventCount, hasta, isProvincialSitrep, isReport24h, isSitrep, selectedProvinces])
+  const buildProvincialDetail2Url = useCallback(() => {
+    const url = buildApiUrl(ENDPOINTS.detalle2SitrepProvincialLluvias)
+    const separator = url.includes('?') ? '&' : '?'
+    return `${url}${separator}cantidad=${encodeURIComponent(highImpactEventCount.trim() || '15')}`
+  }, [buildApiUrl, highImpactEventCount])
+  const buildProvincialAssistanceEventUrl = useCallback(() => {
+    const url = buildApiUrl(ENDPOINTS.asistenciaEventoSitrepProvincialLluvias)
+    const separator = url.includes('?') ? '&' : '?'
+    return `${url}${separator}donante=SNGR`
+  }, [buildApiUrl])
+  const buildMonthlyEventsUrl = useCallback(() => {
+    const url = buildApiUrl(ENDPOINTS.eventosLluviasTotalPorMes)
+    if (isProvincialSitrep || selectedProvinces.length !== 1) return url
+    const provinceId = selectedProvinceId(selectedProvinces)
+    if (!provinceId) return url
+    const separator = url.includes('?') ? '&' : '?'
+    return `${url}${separator}ProvinciaID=${encodeURIComponent(provinceId)}`
+  }, [buildApiUrl, isProvincialSitrep, selectedProvinces])
   const loadHighImpactActivities = useCallback(async (events) => {
     const eventIds = [...new Set(events.map((item) => item?.EventoAdversoID).filter((id) => Number(id) > 0))]
     const activitiesByEvent = new Map(await Promise.all(eventIds.map(async (eventId) => {
       const params = new URLSearchParams()
       if (PUBLIC_API_KEY) params.set('api_key', PUBLIC_API_KEY)
+      if (isProvincialSitrep) {
+        const provinceId = selectedProvinceId(selectedProvinces)
+        if (provinceId) params.set('ProvinciaID', String(Number(provinceId)))
+      }
       const query = params.toString()
       const url = `${API_BASE_URL}${ENDPOINTS.actividadesEventoAltoImpactoLluvias}/${encodeURIComponent(eventId)}/actividades${query ? `?${query}` : ''}`
       const response = await fetch(url)
@@ -1106,7 +1317,30 @@ function App() {
       ...item,
       Actividades: activitiesByEvent.get(String(item?.EventoAdversoID)) || [],
     }))
-  }, [])
+  }, [isProvincialSitrep, selectedProvinces])
+  const loadProvincialExtras = useCallback(async () => {
+    if (!isProvincialSitrep) {
+      return { detalle2Items: [], asistenciaEventoItems: [] }
+    }
+    const [detalle2Response, asistenciaEventoResponse] = await Promise.all([
+      fetch(buildProvincialDetail2Url()),
+      fetch(buildProvincialAssistanceEventUrl()),
+    ])
+    const [detalle2Data, asistenciaEventoData] = await Promise.all([
+      detalle2Response.json(),
+      asistenciaEventoResponse.json(),
+    ])
+    if (!detalle2Response.ok) {
+      throw new Error(detalle2Data?.error || 'Error consultando Detalle2 del SITREP provincial')
+    }
+    if (!asistenciaEventoResponse.ok) {
+      throw new Error(asistenciaEventoData?.error || 'Error consultando asistencia por evento del SITREP provincial')
+    }
+    return {
+      detalle2Items: Array.isArray(detalle2Data?.items) ? detalle2Data.items : [],
+      asistenciaEventoItems: Array.isArray(asistenciaEventoData?.items) ? asistenciaEventoData.items : [],
+    }
+  }, [buildProvincialAssistanceEventUrl, buildProvincialDetail2Url, isProvincialSitrep])
   const dateRangeValid = Boolean(desde && hasta && desde <= hasta)
 
   const validateDateRange = () => {
@@ -1156,57 +1390,64 @@ function App() {
   }
 
   const items = useMemo(() => responseData?.items ?? [], [responseData])
+  const reportEntityKey = isProvincialSitrep ? 'Canton' : 'Provincia'
+  const reportEntityLabel = isProvincialSitrep ? 'Cantón' : 'Provincia'
+  const selectedProvinceName = selectedProvinces[0] || ''
   const analysisRows = tipo === 'lluvias' ? tipoLluviasItems : items
   const currentDetailCols = useMemo(() => {
     if (tipo !== 'lluvias') return buildDynamicCols(items)
-    return DETAIL_COLS.filter(([key]) => (
-      ['__no__', 'Provincia', 'NumeroEventos'].includes(key)
+    return DETAIL_COLS
+      .map(([key, label]) => key === 'Provincia' ? [reportEntityKey, reportEntityLabel] : [key, label])
+      .filter(([key]) => (
+      ['__no__', reportEntityKey, 'NumeroEventos'].includes(key)
       || items.reduce((total, row) => total + n(row?.[key]), 0) !== 0
     ))
-  }, [tipo, items])
+  }, [tipo, items, reportEntityKey, reportEntityLabel])
   const detailRows = useMemo(() => {
     const ordered = sortByPersonasImpactadasDesc(items)
     return ordered.map((row, idx) => ({ __no__: idx + 1, ...row }))
   }, [items])
   const provinceChartRows = useMemo(() => items
     .map((row) => ({
-      label: provinceChartLabel(row?.Provincia),
+      label: isProvincialSitrep ? String(row?.Canton || '').trim() : provinceChartLabel(row?.Provincia),
       events: n(row?.NumeroEventos),
       people: n(row?.ImpactadasPersonas),
     }))
     .filter((row) => row.label && (row.events || row.people))
-    .sort((a, b) => b.people - a.people || b.events - a.events), [items])
-  const provinceImpactSummary = useMemo(() => buildProvinceImpactMap(items), [items])
+    .sort((a, b) => b.people - a.people || b.events - a.events), [items, isProvincialSitrep])
+  const provinceImpactSummary = useMemo(() => buildProvinceImpactMap(isProvincialSitrep
+    ? [{ Provincia: selectedProvinceName, ImpactadasPersonas: items.reduce((total, row) => total + n(row?.ImpactadasPersonas), 0) }]
+    : items), [items, isProvincialSitrep, selectedProvinceName])
   const detailMaxEvents = useMemo(() => Math.max(0, ...items.map((row) => n(row?.NumeroEventos))), [items])
   const tipoLluviasRowsOrdered = useMemo(() => sortByNumeroEventosDesc(tipoLluviasItems), [tipoLluviasItems])
   const section3Cols = useMemo(() => {
     if (tipo !== 'lluvias') return currentDetailCols
     const eventTypeColumns = TIPO_LLUVIAS_COLS
       .filter(([key]) => (
-        !['Provincia', 'NumeroEventos'].includes(key)
+        ![reportEntityKey, 'NumeroEventos'].includes(key)
         && tipoLluviasRowsOrdered.reduce((total, row) => total + n(row?.[key]), 0) !== 0
       ))
       .sort(([leftKey], [rightKey]) => (
         tipoLluviasRowsOrdered.reduce((total, row) => total + n(row?.[rightKey]), 0)
         - tipoLluviasRowsOrdered.reduce((total, row) => total + n(row?.[leftKey]), 0)
       ))
-    return [['__no__', 'No.'], ['Provincia', 'Provincia'], ...eventTypeColumns, ['__total__', 'Total']]
-  }, [tipo, currentDetailCols, tipoLluviasRowsOrdered])
+    return [['__no__', 'No.'], [reportEntityKey, reportEntityLabel], ...eventTypeColumns, ['__total__', 'Total']]
+  }, [tipo, currentDetailCols, tipoLluviasRowsOrdered, reportEntityKey, reportEntityLabel])
   const section3BaseRows = useMemo(() => (tipo === 'lluvias'
     ? tipoLluviasRowsOrdered.map((row, index) => ({ ...row, __no__: index + 1, __total__: n(row?.NumeroEventos) }))
     : detailRows), [tipo, tipoLluviasRowsOrdered, detailRows])
   const section3RowsWithTotals = useMemo(() => {
     if (tipo !== 'lluvias') return withTotalsRow(section3Cols, section3BaseRows)
     const totalEvents = section3BaseRows.reduce((total, row) => total + n(row?.NumeroEventos), 0)
-    const totalRow = { __isTotal__: true, __no__: '', Provincia: 'Total', __total__: totalEvents }
-    const percentageRow = { __isPercentage__: true, __no__: '', Provincia: 'Porcentaje', __total__: 100 }
+    const totalRow = { __isTotal__: true, __no__: '', [reportEntityKey]: 'Total', __total__: totalEvents }
+    const percentageRow = { __isPercentage__: true, __no__: '', [reportEntityKey]: 'Porcentaje', __total__: 100 }
     section3Cols.slice(2, -1).forEach(([key]) => {
       const eventTypeTotal = section3BaseRows.reduce((total, row) => total + n(row?.[key]), 0)
       totalRow[key] = eventTypeTotal
       percentageRow[key] = totalEvents ? eventTypeTotal / totalEvents * 100 : 0
     })
     return [...section3BaseRows, totalRow, percentageRow]
-  }, [tipo, section3Cols, section3BaseRows])
+  }, [tipo, section3Cols, section3BaseRows, reportEntityKey])
   const section3MaxProvinceEvents = useMemo(() => Math.max(1, ...section3BaseRows.map((row) => n(row?.NumeroEventos))), [section3BaseRows])
   const section3MaxEventTypePercentage = useMemo(() => {
     const totalEvents = section3BaseRows.reduce((total, row) => total + n(row?.NumeroEventos), 0)
@@ -1225,8 +1466,8 @@ function App() {
   )
   const section5RowsWithTotals = useMemo(() => withTotalsRow(currentDetailCols, detailRows), [currentDetailCols, detailRows])
   const puntosImportantes = useMemo(
-    () => buildPuntosImportantes(items, analysisRows, tipo, dpaTotals, desde, hasta),
-    [items, analysisRows, tipo, dpaTotals, desde, hasta]
+    () => buildPuntosImportantes(items, analysisRows, tipo, dpaTotals, desde, hasta, reportEntityKey),
+    [items, analysisRows, tipo, dpaTotals, desde, hasta, reportEntityKey]
   )
   const section4 = useMemo(() => buildSection4(currentDetailCols, detailRows), [currentDetailCols, detailRows])
   const section41ViasCategoria = useMemo(() => {
@@ -1248,7 +1489,7 @@ function App() {
     const total = ordered.reduce((acc, row) => acc + row.kilometros, 0)
     return { rows: ordered, total }
   }, [viasCategoriaItems])
-  const detalleAnalisis = useMemo(() => buildDetalleAnalisis(detailRows), [detailRows])
+  const detalleAnalisis = useMemo(() => buildDetalleAnalisis(detailRows, reportEntityKey), [detailRows, reportEntityKey])
   const section43Rows = useMemo(() => {
     const sorted = [...eventosMesItems].sort((a, b) => {
       const rankA = MES_RANK.get(String(a?.mes || '').toLowerCase()) ?? Number.MAX_SAFE_INTEGER
@@ -1578,21 +1819,31 @@ function App() {
     () => uniqueActiveCoeRows(coeProvincialItems, ['Provincia']).sort((left, right) => String(left?.Provincia || '').localeCompare(String(right?.Provincia || ''), 'es')),
     [coeProvincialItems]
   )
-  const coeMunicipalesResumen = useMemo(() => buildMunicipalCoeSummary(coeMunicipalItems), [coeMunicipalItems])
+  const coeMunicipalesResumen = useMemo(() => {
+    const summary = buildMunicipalCoeSummary(coeMunicipalItems)
+    if (!isProvincialSitrep) return summary
+    const row = summary.rows.find((item) => normalizeProvinceName(item.Provincia) === normalizeProvinceName(selectedProvinceName))
+    return row ? {
+      rows: [row],
+      totalCantons: row.TotalCantones,
+      totalActive: row.CantonesActivos,
+      globalPercentage: row.PorcentajeActivacion,
+    } : { rows: [], totalCantons: 0, totalActive: 0, globalPercentage: 0 }
+  }, [coeMunicipalItems, isProvincialSitrep, selectedProvinceName])
+  const coeCantonalesActivosDetalle = useMemo(
+    () => uniqueActiveCoeRows(coeMunicipalItems, ['Provincia', 'Canton'])
+      .sort((left, right) => String(left?.Canton || '').localeCompare(String(right?.Canton || ''), 'es')),
+    [coeMunicipalItems]
+  )
   const copaeActivos = useMemo(
     () => uniqueActiveCoeRows(copaeItems, ['Provincia', 'Canton', 'Parroquia']).sort((left, right) => String(left?.Provincia || '').localeCompare(String(right?.Provincia || ''), 'es')),
     [copaeItems]
   )
   const shouldShowCoeSection = Boolean(coeNacionalActivo || coeProvincialesActivos.length || coeMunicipalesResumen.totalActive || copaeActivos.length)
-  const eventosAltoImpactoPorZona = useMemo(() => {
-    const zones = new Map()
-    eventosAltoImpactoItems.forEach((item) => {
-      const zone = String(item?.Zona ?? '').trim() || 'Sin zona'
-      if (!zones.has(zone)) zones.set(zone, [])
-      zones.get(zone).push(item)
-    })
-    return [...zones.entries()]
-  }, [eventosAltoImpactoItems])
+  const eventosAltoImpactoPorZona = useMemo(
+    () => groupHighImpactEventsByZone(eventosAltoImpactoItems),
+    [eventosAltoImpactoItems]
+  )
 
   useEffect(() => {
     setResponseData(null)
@@ -1612,7 +1863,9 @@ function App() {
     setCoeMunicipalItems([])
     setCopaeItems([])
     setEventosAltoImpactoItems([])
-  }, [tipo, selectedProvince])
+    setEventosDetalle2ProvincialItems([])
+    setAsistenciaEventoProvincialItems([])
+  }, [tipo, selectedProvinces, reportOutputType, desde, hasta])
 
   const onConsultar = async (event) => {
     event.preventDefault()
@@ -1622,10 +1875,99 @@ function App() {
     try {
       if (!PUBLIC_API_KEY) throw new Error('Falta VITE_PUBLIC_API_KEY en el frontend.')
       validateDateRange()
-      if (tipo === 'lluvias') validateHighImpactEventCount()
+      if (isProvincialSitrep && selectedProvinces.length !== 1) {
+        throw new Error('Selecciona una provincia para generar el SITREP provincial.')
+      }
+      if (tipo === 'lluvias' && reportOutputType !== 'water-bodies') validateHighImpactEventCount()
 
-      if (tipo === 'lluvias') {
+      if (tipo === 'lluvias' && reportOutputType === 'water-bodies') {
+        const cuerposHidricosDesbordadosUrl = buildApiUrl(ENDPOINTS.cuerposHidricosDesbordados)
+        const cuerposHidricosTendenciaUrl = buildApiUrl(ENDPOINTS.cuerposHidricosTendencia)
+        const [responseCuerposDesbordados, responseCuerposTendencia] = await Promise.all([
+          fetch(cuerposHidricosDesbordadosUrl),
+          fetch(cuerposHidricosTendenciaUrl),
+        ])
+        const [dataCuerposDesbordados, dataCuerposTendencia] = await Promise.all([
+          responseCuerposDesbordados.json(),
+          responseCuerposTendencia.json(),
+        ])
+        if (!responseCuerposDesbordados.ok) throw new Error(dataCuerposDesbordados?.error || 'Error consultando cuerpos hídricos desbordados')
+        if (!responseCuerposTendencia.ok) throw new Error(dataCuerposTendencia?.error || 'Error consultando cuerpos hídricos con tendencia a aumentar')
+
+        setResponseData(null)
+        setTipoLluviasItems([])
+        setAsistenciaItems([])
+        setDpaTotals(null)
+        setAlojamientosItems([])
+        setAlojamientosCerradosItems([])
+        setAlojamientosImplementadosItems([])
+        setAsistenciaSNDGIRDItems([])
+        setpersonasFalleciasItems([])
+        setEventosMesItems([])
+        setViasCategoriaItems([])
+        setCuerposHidricosDesbordadosItems(filterRowsByProvinces(dataCuerposDesbordados?.items, selectedProvinces))
+        setCuerposHidricosTendenciaItems(filterRowsByProvinces(dataCuerposTendencia?.items, selectedProvinces))
+        setNivelesAlertaItems([])
+        setDeclaratoriasEmergenciaItems([])
+        setCoeNacionalItems([])
+        setCoeProvincialItems([])
+        setCoeMunicipalItems([])
+        setCopaeItems([])
+        setEventosAltoImpactoItems([])
+      } else if (tipo === 'lluvias' && isReport24h) {
         const tipoLluviasUrl = buildApiUrl(ENDPOINTS.tipoLluvias)
+        const dpaTotalsUrl = buildApiUrl(ENDPOINTS.lluviasTotalPorDpa)
+        const eventosAltoImpactoUrl = buildHighImpactEventsUrl()
+        const [responseMain, responseTipos, responseDpa, responseEventosAltoImpacto] = await Promise.all([
+          fetch(requestUrl),
+          fetch(tipoLluviasUrl),
+          fetch(dpaTotalsUrl),
+          fetch(eventosAltoImpactoUrl),
+        ])
+        const [dataMain, dataTipos, dataDpa, dataEventosAltoImpacto] = await Promise.all([
+          responseMain.json(),
+          responseTipos.json(),
+          responseDpa.json(),
+          responseEventosAltoImpacto.json(),
+        ])
+        if (!responseMain.ok) throw new Error(dataMain?.error || 'Error consultando eventos por lluvias')
+        if (!responseTipos.ok) throw new Error(dataTipos?.error || 'Error consultando eventos por tipo de lluvias')
+        if (!responseDpa.ok) throw new Error(dataDpa?.error || 'Error consultando totales DPA')
+        if (!responseEventosAltoImpacto.ok) throw new Error(dataEventosAltoImpacto?.error || 'Error consultando eventos adversos de alto impacto')
+
+        const scopedRows = (rows) => filterRowsForScope(rows, selectedProvinces, isProvincialSitrep)
+        const filteredMainItems = scopedRows(dataMain?.items)
+        const filteredHighImpactItems = scopedRows(dataEventosAltoImpacto?.items)
+        const localHighImpactLimit = Number(highImpactEventCount.trim() || 0)
+        const limitedHighImpactItems = localHighImpactLimit > 0
+          ? filteredHighImpactItems.slice(0, localHighImpactLimit)
+          : filteredHighImpactItems
+        setResponseData(filterApiDataByProvinces(dataMain, selectedProvinces))
+        setTipoLluviasItems(filterRowsByProvinces(dataTipos?.items, selectedProvinces))
+        setAsistenciaItems([])
+        setDpaTotals(selectedProvinces.length
+          ? provincialDpaTotals(selectedProvinces, filteredMainItems, filteredHighImpactItems)
+          : (dataDpa?.items || [])[0] || null)
+        setAlojamientosItems([])
+        setAlojamientosCerradosItems([])
+        setAlojamientosImplementadosItems([])
+        setAsistenciaSNDGIRDItems([])
+        setpersonasFalleciasItems([])
+        setEventosMesItems([])
+        setViasCategoriaItems([])
+        setCuerposHidricosDesbordadosItems([])
+        setCuerposHidricosTendenciaItems([])
+        setNivelesAlertaItems([])
+        setDeclaratoriasEmergenciaItems([])
+        setCoeNacionalItems([])
+        setCoeProvincialItems([])
+        setCoeMunicipalItems([])
+        setCopaeItems([])
+        setEventosAltoImpactoItems(await loadHighImpactActivities(limitedHighImpactItems))
+      } else if (tipo === 'lluvias') {
+        const tipoLluviasUrl = buildApiUrl(isProvincialSitrep
+          ? ENDPOINTS.tipoLluviasProvincial
+          : ENDPOINTS.tipoLluvias)
         const dpaTotalsUrl = buildApiUrl(ENDPOINTS.lluviasTotalPorDpa)
         const asistenciaUrl = buildApiUrl(ENDPOINTS.asistenciaHumanitariaLluvias)
         const alojamientosUrl = buildApiUrl(ENDPOINTS.alojamientosTemporalesLluvias)
@@ -1633,7 +1975,7 @@ function App() {
         const alojamientosImplementadosUrl = buildApiUrl(ENDPOINTS.alojamientosTemporalesImplementadosLluvias)
         const asistenciaSNDGIRDUrl = buildApiUrl(ENDPOINTS.asistenciaHumanitariaLluviasSNDGIRD)
         const personasFallecidasUrl = buildApiUrl(ENDPOINTS.personasFallecidasLluvias)
-        const eventosMesUrl = buildApiUrl(ENDPOINTS.eventosLluviasTotalPorMes)
+        const eventosMesUrl = buildMonthlyEventsUrl()
         const viasCategoriaUrl = buildApiUrl(ENDPOINTS.getEventosporLluviasCategoria)
         const cuerposHidricosDesbordadosUrl = buildApiUrl(ENDPOINTS.cuerposHidricosDesbordados)
         const cuerposHidricosTendenciaUrl = buildApiUrl(ENDPOINTS.cuerposHidricosTendencia)
@@ -1709,39 +2051,52 @@ function App() {
         if (!responseCopae.ok) throw new Error(dataCopae?.error || 'Error consultando COE parroquiales')
         if (!responseEventosAltoImpacto.ok) throw new Error(dataEventosAltoImpacto?.error || 'Error consultando eventos adversos de alto impacto')
 
-        const filteredMainItems = filterRowsByProvince(dataMain?.items, selectedProvince)
-        const filteredHighImpactItems = filterRowsByProvince(dataEventosAltoImpacto?.items, selectedProvince)
+        const provincialExtras = await loadProvincialExtras()
+
+        const scopedRows = (rows) => filterRowsForScope(rows, selectedProvinces, isProvincialSitrep)
+        const filteredMainItems = scopedRows(dataMain?.items)
+        const filteredHighImpactItems = scopedRows(dataEventosAltoImpacto?.items)
         const localHighImpactLimit = Number(highImpactEventCount.trim() || (isReport24h ? 0 : 15))
-        setResponseData(filterApiDataByProvince(dataMain, selectedProvince))
-        setTipoLluviasItems(filterRowsByProvince(dataTipos?.items, selectedProvince))
-        setAsistenciaItems(filterRowsByProvince(dataAsistencia?.items, selectedProvince))
-        setDpaTotals(selectedProvince
-          ? provincialDpaTotals(selectedProvince, filteredMainItems)
+        setResponseData({ ...dataMain, items: filteredMainItems })
+        setTipoLluviasItems(scopedRows(dataTipos?.items))
+        setAsistenciaItems(scopedRows(dataAsistencia?.items))
+        setDpaTotals(isProvincialSitrep
+          ? (dataDpa?.items || [])[0] || null
+          : selectedProvinces.length
+          ? provincialDpaTotals(selectedProvinces, filteredMainItems, filteredHighImpactItems)
           : (dataDpa?.items || [])[0] || null)
-        setAlojamientosItems(filterRowsByProvince(dataAlojamientos?.items, selectedProvince))
-        setAlojamientosCerradosItems(filterRowsByProvince(dataAlojamientosCerrados?.items, selectedProvince))
-        setAlojamientosImplementadosItems(filterRowsByProvince(dataAlojamientosImplementados?.items, selectedProvince))
-        setAsistenciaSNDGIRDItems(filterRowsByProvince(dataAsistenciaSNDGIRD?.items, selectedProvince))
-        setpersonasFalleciasItems(filterRowsByProvince(dataPersonasFallecidas?.items, selectedProvince))
-        setEventosMesItems(filterRowsByProvince(dataEventosMes?.items, selectedProvince))
-        setViasCategoriaItems(filterRowsByProvince(dataViasCategoria?.items, selectedProvince))
-        setCuerposHidricosDesbordadosItems(filterRowsByProvince(dataCuerposDesbordados?.items, selectedProvince))
-        setCuerposHidricosTendenciaItems(filterRowsByProvince(dataCuerposTendencia?.items, selectedProvince))
-        setNivelesAlertaItems(filterRowsByProvince(dataNivelesAlerta?.items, selectedProvince))
-        setDeclaratoriasEmergenciaItems(filterRowsByProvince(dataDeclaratoriasEmergencia?.items, selectedProvince))
-        setCoeNacionalItems(filterRowsByProvince(dataCoeNacional?.items, selectedProvince))
-        setCoeProvincialItems(filterRowsByProvince(dataCoeProvincial?.items, selectedProvince))
-        setCoeMunicipalItems(filterRowsByProvince(dataCoeMunicipal?.items, selectedProvince))
-        setCopaeItems(filterRowsByProvince(dataCopae?.items, selectedProvince))
+        setAlojamientosItems(scopedRows(dataAlojamientos?.items))
+        setAlojamientosCerradosItems(scopedRows(dataAlojamientosCerrados?.items))
+        setAlojamientosImplementadosItems(scopedRows(dataAlojamientosImplementados?.items))
+        setAsistenciaSNDGIRDItems(scopedRows(dataAsistenciaSNDGIRD?.items))
+        setpersonasFalleciasItems(scopedRows(dataPersonasFallecidas?.items))
+        setEventosMesItems(selectedProvinces.length === 1
+          ? (dataEventosMes?.items || [])
+          : scopedRows(dataEventosMes?.items))
+        setViasCategoriaItems(scopedRows(dataViasCategoria?.items))
+        setCuerposHidricosDesbordadosItems(scopedRows(dataCuerposDesbordados?.items))
+        setCuerposHidricosTendenciaItems(scopedRows(dataCuerposTendencia?.items))
+        setNivelesAlertaItems(scopedRows(dataNivelesAlerta?.items))
+        setDeclaratoriasEmergenciaItems(scopedRows(dataDeclaratoriasEmergencia?.items))
+        setCoeNacionalItems(isProvincialSitrep ? [] : scopedRows(dataCoeNacional?.items))
+        setCoeProvincialItems(isProvincialSitrep ? [] : scopedRows(dataCoeProvincial?.items))
+        setCoeMunicipalItems(scopedRows(dataCoeMunicipal?.items).map((row) => (
+          isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
+        )))
+        setCopaeItems(scopedRows(dataCopae?.items).map((row) => (
+          isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
+        )))
         const limitedHighImpactItems = localHighImpactLimit > 0
           ? filteredHighImpactItems.slice(0, localHighImpactLimit)
           : filteredHighImpactItems
         setEventosAltoImpactoItems(await loadHighImpactActivities(limitedHighImpactItems))
+        setEventosDetalle2ProvincialItems(await loadHighImpactActivities(provincialExtras.detalle2Items))
+        setAsistenciaEventoProvincialItems(provincialExtras.asistenciaEventoItems)
       } else {
         const response = await fetch(requestUrl)
         const data = await response.json()
         if (!response.ok) throw new Error(data?.error || 'Error consultando API')
-        setResponseData(filterApiDataByProvince(data, selectedProvince))
+        setResponseData(filterApiDataByProvinces(data, selectedProvinces))
         setTipoLluviasItems([])
         setAsistenciaItems([])
         setDpaTotals(null)
@@ -1810,11 +2165,43 @@ function App() {
     try {
       if (!PUBLIC_API_KEY) throw new Error('Falta VITE_PUBLIC_API_KEY en el frontend.')
       validateDateRange()
+      if (isProvincialSitrep && selectedProvinces.length !== 1) {
+        throw new Error('Selecciona una provincia para generar el SITREP provincial.')
+      }
       if (!isReport24h) validateAffectationLevel()
       validateHighImpactEventCount()
-      validateAnalystName()
-      const mainUrl = buildApiUrl(ENDPOINTS.lluvias)
-      const tipoLluviasUrl = buildApiUrl(ENDPOINTS.tipoLluvias)
+      if (!isReport24h) validateAnalystName()
+
+      if (isReport24h) {
+        const report24ImportantPoints = buildPuntosImportantes(
+          items,
+          tipoLluviasItems,
+          'lluvias',
+          dpaTotals,
+          desde,
+          hasta
+        )
+        const reportOptions = {
+          items,
+          tipoLluviasItems,
+          dpaTotals,
+          highImpactEvents: eventosAltoImpactoItems,
+          startDate: desde,
+          endDate: hasta,
+          report24h: true,
+          importantPointLines: [report24ImportantPoints.line1, report24ImportantPoints.line2],
+        }
+        if (format === 'word') await exportEventosLluviasWord(reportOptions)
+        else await exportEventosLluviasPdf(reportOptions)
+        return
+      }
+
+      const mainUrl = buildApiUrl(isProvincialSitrep
+        ? ENDPOINTS.lluviasProvincial
+        : ENDPOINTS.lluvias)
+      const tipoLluviasUrl = buildApiUrl(isProvincialSitrep
+        ? ENDPOINTS.tipoLluviasProvincial
+        : ENDPOINTS.tipoLluvias)
       const dpaTotalsUrl = buildApiUrl(ENDPOINTS.lluviasTotalPorDpa)
       const asistenciaUrl = buildApiUrl(ENDPOINTS.asistenciaHumanitariaLluvias)
       const asistenciaSNDGIRDUrl = buildApiUrl(ENDPOINTS.asistenciaHumanitariaLluviasSNDGIRD)
@@ -1822,7 +2209,7 @@ function App() {
       const alojamientosCerradosUrl = buildApiUrl(ENDPOINTS.alojamientosTemporalesCerradosLluvias)
       const alojamientosImplementadosUrl = buildApiUrl(ENDPOINTS.alojamientosTemporalesImplementadosLluvias)
       const personasFallecidasUrl = buildApiUrl(ENDPOINTS.personasFallecidasLluvias)
-      const eventosMesUrl = buildApiUrl(ENDPOINTS.eventosLluviasTotalPorMes)
+      const eventosMesUrl = buildMonthlyEventsUrl()
       const viasCategoriaUrl = buildApiUrl(ENDPOINTS.getEventosporLluviasCategoria)
       const cuerposHidricosDesbordadosUrl = buildApiUrl(ENDPOINTS.cuerposHidricosDesbordados)
       const cuerposHidricosTendenciaUrl = buildApiUrl(ENDPOINTS.cuerposHidricosTendencia)
@@ -1897,7 +2284,9 @@ function App() {
       if (!responseCopae.ok) throw new Error(dataCopae?.error || 'Error consultando COE parroquiales')
       if (!responseEventosAltoImpacto.ok) throw new Error(dataEventosAltoImpacto?.error || 'Error consultando eventos adversos de alto impacto')
 
-      const filteredItems = (data) => filterRowsByProvince(data?.items, selectedProvince)
+      const provincialExtras = await loadProvincialExtras()
+
+      const filteredItems = (data) => filterRowsForScope(data?.items, selectedProvinces, isProvincialSitrep)
       const reportMainItems = filteredItems(dataMain)
       const reportTipoItems = filteredItems(dataTipos)
       const reportHighImpactItems = filteredItems(dataEventosAltoImpacto)
@@ -1906,8 +2295,11 @@ function App() {
         ? reportHighImpactItems.slice(0, localHighImpactLimit)
         : reportHighImpactItems
       const enrichedHighImpactItems = await loadHighImpactActivities(limitedHighImpactItems)
-      const reportDpaTotals = selectedProvince
-        ? provincialDpaTotals(selectedProvince, reportMainItems)
+      const enrichedDetalle2Items = await loadHighImpactActivities(provincialExtras.detalle2Items)
+      const reportDpaTotals = isProvincialSitrep
+        ? (dataDpa?.items || [])[0] || null
+        : selectedProvinces.length
+        ? provincialDpaTotals(selectedProvinces, reportMainItems, reportHighImpactItems)
         : (dataDpa?.items || [])[0] || null
       const report24ImportantPoints = isReport24h
         ? buildPuntosImportantes(
@@ -1927,21 +2319,29 @@ function App() {
         alojamientosItems: filteredItems(dataAlojamientos),
         alojamientosCerradosItems: filteredItems(dataAlojamientosCerrados),
         alojamientosImplementadosItems: filteredItems(dataAlojamientosImplementados),
-        eventosMesItems: filteredItems(dataEventosMes),
+        eventosMesItems: selectedProvinces.length === 1
+          ? (dataEventosMes?.items || [])
+          : filteredItems(dataEventosMes),
         viasCategoriaItems: filteredItems(dataViasCategoria),
         waterBodiesOverflowed: filteredItems(dataCuerposDesbordados),
         waterBodiesRising: filteredItems(dataCuerposTendencia),
         alertDeclarations: filteredItems(dataNivelesAlerta),
         emergencyDeclarations: filteredItems(dataDeclaratoriasEmergencia),
-        nationalCoeItems: filteredItems(dataCoeNacional),
-        provincialCoeItems: filteredItems(dataCoeProvincial),
-        municipalCoeItems: filteredItems(dataCoeMunicipal),
-        parishCoeItems: filteredItems(dataCopae),
+        nationalCoeItems: isProvincialSitrep ? [] : filteredItems(dataCoeNacional),
+        provincialCoeItems: isProvincialSitrep ? [] : filteredItems(dataCoeProvincial),
+        municipalCoeItems: filteredItems(dataCoeMunicipal).map((row) => (
+          isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
+        )),
+        parishCoeItems: filteredItems(dataCopae).map((row) => (
+          isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
+        )),
         highImpactEvents: enrichedHighImpactItems,
-        analystName: analystName.trim(),
-        analystEmail: analystEmail.trim(),
+        provincialDetail2Items: enrichedDetalle2Items,
+        provincialEventAssistanceItems: provincialExtras.asistenciaEventoItems,
+        analystName: isReport24h ? '' : analystName.trim(),
+        analystEmail: isReport24h ? '' : analystEmail.trim(),
         dpaTotals: reportDpaTotals,
-        provinciaId: isReport24h ? null : selectedProvince || null,
+        provinciaId: isReport24h ? null : selectedProvinces.join('-') || null,
         sitrepNumber: isReport24h ? null : sitrepNumber.trim() || null,
         affectationLevel: isReport24h ? null : affectationLevel.trim(),
         personasFallecidasItems: filteredItems(dataPersonasFallecidas),
@@ -1949,11 +2349,16 @@ function App() {
         endDate: hasta,
         hydrometeorology: isReport24h ? null : hydrometeorology,
         report24h: isReport24h,
+        reportScope: isProvincialSitrep ? 'provincial' : 'national',
+        provinceName: isProvincialSitrep ? selectedProvinceName : '',
         importantPointLines: report24ImportantPoints
           ? [report24ImportantPoints.line1, report24ImportantPoints.line2]
           : null,
       }
-      if (format === 'word') await exportEventosLluviasWord(reportOptions)
+      if (isProvincialSitrep) {
+        if (format === 'word') await exportProvincialSitrepWord(reportOptions)
+        else await exportProvincialSitrepPdf(reportOptions)
+      } else if (format === 'word') await exportEventosLluviasWord(reportOptions)
       else await exportEventosLluviasPdf(reportOptions)
     } catch (err) {
       setError(err.message)
@@ -1994,14 +2399,20 @@ function App() {
         municipalCoeItems: coeMunicipalItems,
         parishCoeItems: copaeItems,
         highImpactEvents: eventosAltoImpactoItems,
-        provinciaId: selectedProvince || null,
+        provincialDetail2Items: eventosDetalle2ProvincialItems,
+        provincialEventAssistanceItems: asistenciaEventoProvincialItems,
+        provinciaId: selectedProvinces.join('-') || null,
         sitrepNumber: sitrepNumber.trim() || null,
         startDate: desde,
         endDate: hasta,
         hydrometeorology: isReport24h ? null : hydrometeorology,
         report24h: isReport24h,
+        reportScope: isProvincialSitrep ? 'provincial' : 'national',
+        provinceName: isProvincialSitrep ? selectedProvinceName : '',
       }
       if (isReport24h) await exportReport24InfographicPdf(reportOptions)
+      else if (isProvincialSitrep && format === 'word') await exportProvincialInfographicWord(reportOptions)
+      else if (isProvincialSitrep) await exportProvincialInfographicPdf(reportOptions)
       else if (format === 'word') await exportInfographicWord(reportOptions)
       else await exportInfographicPdf(reportOptions)
     } catch (err) {
@@ -2071,7 +2482,21 @@ function App() {
                   checked={reportOutputType === 'sitrep'}
                   onChange={(event) => setReportOutputType(event.target.value)}
                 />
-                <span>SITREP</span>
+                <span>SITREP nacional</span>
+              </label>
+              <label className={isProvincialSitrep ? 'report-type-option selected' : 'report-type-option'}>
+                <input
+                  type="radio"
+                  name="report-output-type"
+                  value="sitrep-provincial"
+                  checked={isProvincialSitrep}
+                  onChange={(event) => {
+                    setReportOutputType(event.target.value)
+                    setTipo('lluvias')
+                    setSelectedProvinces([])
+                  }}
+                />
+                <span>SITREP provincial</span>
               </label>
               <label className={reportOutputType === 'water-bodies' ? 'report-type-option selected' : 'report-type-option'}>
                 <input
@@ -2081,7 +2506,7 @@ function App() {
                   checked={reportOutputType === 'water-bodies'}
                   onChange={(event) => {
                     setReportOutputType(event.target.value)
-                    setSelectedProvince('')
+                    setSelectedProvinces([])
                   }}
                 />
                 <span>Cuerpos hídricos</span>
@@ -2095,10 +2520,9 @@ function App() {
                   onChange={(event) => {
                     setReportOutputType(event.target.value)
                     setTipo('lluvias')
-                    setSelectedProvince('')
                   }}
                 />
-                <span>Reporte 24hr</span>
+                <span>Reporte por horas</span>
               </label>
             </fieldset>
           )}
@@ -2153,7 +2577,38 @@ function App() {
             </>
           ) : (
             <>
-              {!isReport24h && (
+              {isReport24h ? (
+                <>
+                  <div className="report24-date-row">
+                    <label>
+                      Desde
+                      <input type="datetime-local" step="60" required max={hasta || maxSelectableDateTime} value={desde} onChange={(e) => setDesde(e.target.value)} />
+                    </label>
+                    <label>
+                      Hasta
+                      <input type="datetime-local" step="60" required min={desde} max={maxSelectableDateTime} value={hasta} onChange={(e) => setHasta(e.target.value)} />
+                    </label>
+                  </div>
+                  <div className="report24-controls-grid">
+                    <ProvinceMultiSelect
+                      value={selectedProvinces}
+                      onChange={setSelectedProvinces}
+                      disabled={loading}
+                    />
+                    <label>
+                      Cantidad de eventos de alto impacto
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        placeholder="Todos"
+                        value={highImpactEventCount}
+                        onChange={(e) => setHighImpactEventCount(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                </>
+              ) : (
                 <>
                   <label>
                     Tipo de evento
@@ -2167,35 +2622,42 @@ function App() {
                       <option value="incendios">Eventos por incendios forestales</option>
                     </select>
                   </label>
-                  <label>
-                    Provincia
-                    <select
-                      value={selectedProvince}
-                      onChange={(event) => setSelectedProvince(event.target.value)}
+                  {isProvincialSitrep ? (
+                    <label>
+                      Provincia
+                      <select
+                        required
+                        value={selectedProvinceName}
+                        onChange={(event) => setSelectedProvinces(event.target.value ? [event.target.value] : [])}
+                        disabled={loading}
+                      >
+                        <option value="">Seleccione una provincia</option>
+                        {[...ECUADOR_PROVINCES]
+                          .sort((left, right) => left.name.localeCompare(right.name, 'es'))
+                          .map((province) => <option key={province.id} value={province.name}>{province.name}</option>)}
+                      </select>
+                    </label>
+                  ) : (
+                    <ProvinceMultiSelect
+                      value={selectedProvinces}
+                      onChange={setSelectedProvinces}
                       disabled={loading}
-                    >
-                      <option value="">Todas las provincias</option>
-                      {[...ECUADOR_PROVINCES]
-                        .sort((left, right) => left.name.localeCompare(right.name, 'es'))
-                        .map((province) => (
-                          <option key={province.name} value={province.name}>{province.name}</option>
-                        ))}
-                    </select>
+                    />
+                  )}
+                  <label>
+                    Desde
+                    <input type="datetime-local" step="60" required max={hasta || maxSelectableDateTime} value={desde} onChange={(e) => setDesde(e.target.value)} />
+                  </label>
+                  <label>
+                    Hasta
+                    <input type="datetime-local" step="60" required min={desde} max={maxSelectableDateTime} value={hasta} onChange={(e) => setHasta(e.target.value)} />
                   </label>
                 </>
               )}
-              <label>
-                Desde
-                <input type="datetime-local" step="60" required max={hasta || maxSelectableDateTime} value={desde} onChange={(e) => setDesde(e.target.value)} />
-              </label>
-              <label>
-                Hasta
-                <input type="datetime-local" step="60" required min={desde} max={maxSelectableDateTime} value={hasta} onChange={(e) => setHasta(e.target.value)} />
-              </label>
             </>
           )}
 
-          {(reportOutputType === 'sitrep' || isReport24h) && (
+          {isSitrep && (
             <>
               <label>
                 Nombre y cargo del analista
@@ -2220,7 +2682,7 @@ function App() {
             </>
           )}
 
-          {tipo === 'lluvias' && reportOutputType === 'sitrep' && (
+          {tipo === 'lluvias' && isSitrep && (
             <div className="sitrep-settings-row">
               <label>
                 Nro. de SITREP / Infografía (opcional)
@@ -2261,23 +2723,7 @@ function App() {
             </div>
           )}
 
-          {isReport24h && (
-            <div className="report24-settings-row">
-              <label>
-                Cantidad de eventos de alto impacto
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  placeholder="Todos"
-                  value={highImpactEventCount}
-                  onChange={(e) => setHighImpactEventCount(e.target.value)}
-                />
-              </label>
-            </div>
-          )}
-
-          {tipo === 'lluvias' && reportOutputType === 'sitrep' && (
+          {tipo === 'lluvias' && isSitrep && (
             <label className="hydrometeorology-upload">
               Boletín hidrometeorológico del INAMHI
               <input type="file" accept="application/pdf,.pdf" onChange={onHydrometeorologyFile} disabled={hydrometeorologyLoading} />
@@ -2292,24 +2738,24 @@ function App() {
           )}
 
           <button type="submit" disabled={loading || !API_BASE_URL || !dateRangeValid}>{loading ? 'Consultando...' : 'Consultar'}</button>
-          {(reportOutputType === 'sitrep' || isReport24h) && (
+          {(isSitrep || isReport24h) && (
             <div className="sitrep-download-row">
               <button type="button" onClick={() => onDescargarPrincipal('pdf')} disabled={loading || hydrometeorologyLoading || !dateRangeValid}>
-                {isReport24h ? 'Descargar Reporte 24hr PDF' : 'Descargar SITREP PDF'}
+                {isReport24h ? 'Descargar Reporte 24hr PDF' : isProvincialSitrep ? 'Descargar SITREP Provincial PDF' : 'Descargar SITREP PDF'}
               </button>
               <button type="button" onClick={() => onDescargarPrincipal('word')} disabled={loading || hydrometeorologyLoading || !dateRangeValid}>
-                {isReport24h ? 'Descargar Reporte 24hr Word' : 'Descargar SITREP Word'}
+                {isReport24h ? 'Descargar Reporte 24hr Word' : isProvincialSitrep ? 'Descargar SITREP Provincial Word' : 'Descargar SITREP Word'}
               </button>
             </div>
           )}
-          {tipo === 'lluvias' && (reportOutputType === 'sitrep' || isReport24h) && (
+          {tipo === 'lluvias' && (isSitrep || isReport24h) && (
             <div className="infographic-download-row">
               <button type="button" className="infographic-button" onClick={() => onDescargarInfografia('pdf')} disabled={loading || hydrometeorologyLoading || !dateRangeValid}>
-                {isReport24h ? 'Descargar Infografía 24hr PDF' : 'Descargar Infografía PDF'}
+                {isReport24h ? 'Descargar Infografía 24hr PDF' : isProvincialSitrep ? 'Descargar Infografía SITREP Provincial PDF' : 'Descargar Infografía PDF'}
               </button>
               {!isReport24h && (
                 <button type="button" className="infographic-button" onClick={() => onDescargarInfografia('word')} disabled={loading || hydrometeorologyLoading || !dateRangeValid}>
-                  {'Descargar Infografía Word'}
+                  {isProvincialSitrep ? 'Descargar Infografía SITREP Provincial Word' : 'Descargar Infografía Word'}
                 </button>
               )}
             </div>
@@ -2345,9 +2791,13 @@ function App() {
           />
         )}
 
-        {(reportOutputType === 'sitrep' || isReport24h) && items.length > 0 && (
+        {(isSitrep || isReport24h) && items.length > 0 && (
           <section className="preview">
-            <h2>{isReport24h ? 'Vista Previa Reporte 24hr' : sitrepNumber.trim() ? `Vista Previa SITREP No. ${sitrepNumber.trim()}` : 'Vista Previa SITREP'}</h2>
+            <h2>{isReport24h
+              ? 'Vista Previa Reporte 24hr'
+              : sitrepNumber.trim()
+                ? `Vista Previa SITREP ${isProvincialSitrep ? 'Provincial ' : ''}No. ${sitrepNumber.trim()}`
+                : `Vista Previa SITREP${isProvincialSitrep ? ` Provincial - ${selectedProvinceName}` : ''}`}</h2>
 
             <div className="block-title">1. Puntos importantes</div>
             <ul className="important-list">
@@ -2406,11 +2856,12 @@ function App() {
               </>
             )}
 
-            <div className="block-title pt-4">3. Eventos Adversos y Afectaciones por Provincia</div>
+            <div className="block-title pt-4">3. Eventos Adversos y Afectaciones por {reportEntityLabel}</div>
             {tipo === 'lluvias' ? (
               <>
                 <button
                   type="button"
+                  className="excel-export-button"
                   onClick={() => downloadExcelXml('eventos_adversos_resumen.xml', 'EventosAdversos', section3Cols, section3RowsWithTotals)}
                   disabled={!section3BaseRows.length}
                 >
@@ -2445,6 +2896,7 @@ function App() {
               <>
                 <button
                   type="button"
+                  className="excel-export-button"
                   onClick={() => downloadExcelXml(`eventos_adversos_${tipo}.xml`, 'EventosAdversos', section3Cols, section3RowsWithTotals)}
                   disabled={!section3BaseRows.length}
                 >
@@ -2503,10 +2955,11 @@ function App() {
               </>
             )}
 
-            <div className="block-title pt-4">4.2 Detalle de afectaciones por Provincia ({formatDateNumeric(desde)} al {formatDateNumeric(hasta)})</div>
+            <div className="block-title pt-4">4.2 Detalle de afectaciones por {reportEntityLabel} ({formatDateNumeric(desde)} al {formatDateNumeric(hasta)})</div>
             <p className="muted">{detalleAnalisis}</p>
             <button
               type="button"
+              className="excel-export-button"
               onClick={() => downloadExcelXml(
                 `detalle_${tipo}.xml`,
                 'DetalleAfectaciones',
@@ -2549,9 +3002,9 @@ function App() {
 
             {!isReport24h && provinceChartRows.length > 0 && (
               <section className="html-chart-section">
-                <div className="block-title pt-4">Número de eventos vs Personas Impactadas por provincia</div>
+                <div className="block-title pt-4">Número de eventos vs Personas Impactadas por {isProvincialSitrep ? 'cantón' : 'provincia'}</div>
                 <EventsPeopleChart
-                  title="Número de eventos vs Personas Impactadas por provincia"
+                  title={`Número de eventos vs Personas Impactadas por ${isProvincialSitrep ? 'cantón' : 'provincia'}`}
                   rows={provinceChartRows}
                 />
               </section>
@@ -2563,6 +3016,7 @@ function App() {
             <p className="muted">{section43Analisis}</p>
             <button
               type="button"
+              className="excel-export-button"
               onClick={() => downloadExcelXml('eventos_lluvias_total_por_mes.xml', 'EventosLluviasPorMes', EVENTOS_MES_COLS, section43RowsForExport)}
               disabled={!section43Rows.length || section43Rows.every((row) => row.__isTotal__)}
             >
@@ -2601,6 +3055,7 @@ function App() {
               <div className="block-title pt-4">4.5 Personas Fallecidas</div>
               <button
                 type="button"
+                className="excel-export-button"
                 onClick={() => downloadExcelXml('personas_fallecidas.xml', 'PersonasFallecidas', sectionFallecidosOrderedCols, sectionFallecidosRowsWithTotals)}>
                 Descargar Excel - Seccion 4.5
               </button>
@@ -2630,6 +3085,7 @@ function App() {
                 <>
                   <button
                     type="button"
+                    className="excel-export-button"
                     onClick={() => downloadExcelXml('alojamientos_temporales_abiertos.xml', 'AlojamientosTemporales', section5OrderedCols, section5AlojRowsWithTotals, { columnWidths: shelterExcelColumnWidths(section5OrderedCols) })}
                   >
                     Descargar Excel - Seccion 5.1
@@ -2661,6 +3117,7 @@ function App() {
                 <>
                   <button
                     type="button"
+                    className="excel-export-button"
                     onClick={() => downloadExcelXml('alojamientos_temporales_cerrados.xml', 'AlojamientosTemporales', section5OrderedColsCerrados, section5AlojamientosCerradosRows, { columnWidths: shelterExcelColumnWidths(section5OrderedColsCerrados) })}
                   >
                     Descargar Excel - Seccion 5.2
@@ -2695,6 +3152,7 @@ function App() {
                     </p>
                     <button
                       type="button"
+                      className="excel-export-button"
                       onClick={() => downloadExcelXml('alojamientos_temporales_implementados.xml', 'AlojamientosTemporales', section5OrderedColsImplementados, section5RowsImplementados, { columnWidths: shelterExcelColumnWidths(section5OrderedColsImplementados) })}
                     >
                       Descargar Excel - Seccion 5.3
@@ -2725,6 +3183,7 @@ function App() {
                 <div className="block-title pt-4">6.1 Asistencia Humanitaria SNGR</div>
                 <button
                   type="button"
+                  className="excel-export-button"
                   onClick={() => downloadExcelXml('asistencia_humanitaria.xml', 'AsistenciaHumanitaria', section6ColsFiltered, section6RowsWithTotals)}
                   disabled={!shouldShowSection6}
                 >
@@ -2753,6 +3212,7 @@ function App() {
               <div className="block-title pt-4">6.2 Asistencia Humanitaria SNDGIRD</div>
               <button
                 type="button"
+                className="excel-export-button"
                 onClick={() => downloadExcelXml('asistencia_humanitaria.xml', 'AsistenciaHumanitaria', section6SNDGIRDColsFiltered, section6SNDGIRDRowsWithTotals)}
                 disabled={!shouldShowSection6SNDGIRD}
               >
@@ -2867,7 +3327,7 @@ function App() {
                     {coeMunicipalesResumen.totalActive > 0 && (
                       <div className="coe-block">
                         <h4>
-                          A nivel nacional, se registran {formatInt(coeMunicipalesResumen.totalActive)} COE Cantonales activos de un total de {formatInt(coeMunicipalesResumen.totalCantons)} cantones, lo que representa una activación global del {coeMunicipalesResumen.globalPercentage}%.
+                          {isProvincialSitrep ? `En la provincia de ${selectedProvinceName}` : 'A nivel nacional'}, se registran {formatInt(coeMunicipalesResumen.totalActive)} COE Cantonales activos de un total de {formatInt(coeMunicipalesResumen.totalCantons)} cantones, lo que representa una activación del {coeMunicipalesResumen.globalPercentage}%.
                         </h4>
                         <div className="table-wrap coe-table-wrap coe-municipal-wrap">
                           <table className="coe-table coe-municipal-table">
@@ -2888,6 +3348,30 @@ function App() {
                                 <td>{coeMunicipalesResumen.globalPercentage}%</td>
                               </tr>
                             </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {isProvincialSitrep && coeCantonalesActivosDetalle.length > 0 && (
+                      <div className="coe-block">
+                        <h4>Detalle de {formatInt(coeCantonalesActivosDetalle.length)} COE cantonales activos:</h4>
+                        <div className="table-wrap coe-table-wrap">
+                          <table className="coe-table coe-cantonal-detail-table">
+                            <thead><tr>{COE_CANTONAL_DETAIL_COLS.map(([, label]) => <th key={`coe-c-${label}`}>{label}</th>)}</tr></thead>
+                            <tbody>{coeCantonalesActivosDetalle.map((row, rowIndex) => (
+                              <tr key={`coe-c-${row?.Canton || rowIndex}`}>
+                                {COE_CANTONAL_DETAIL_COLS.map(([key]) => (
+                                  <td key={`coe-c-${rowIndex}-${key}`} className={key === 'Estado' ? 'coe-status-active' : ''}>
+                                    {key === '__no__'
+                                      ? rowIndex + 1
+                                      : ['FechaInicial', 'FechaCierre'].includes(key)
+                                        ? (formatDeclarationDate(row?.[key]) || '--')
+                                        : (row?.[key] ?? '--')}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}</tbody>
                           </table>
                         </div>
                       </div>
@@ -2976,7 +3460,7 @@ function App() {
 
             {!isReport24h && tipo === 'lluvias' && items.length > 0 && (
               <div className="impact-map-section sitrep-final-section">
-                <div className="block-title pt-4">9. Mapa de Personas Impactadas por lluvias a Nivel Nacional</div>
+                <div className="block-title pt-4">9. Mapa de Personas Impactadas por lluvias {isProvincialSitrep ? `en la provincia de ${selectedProvinceName}` : 'a Nivel Nacional'}</div>
                 <div className="province-impact-section">
                   <div className="province-impact-comparison">
                     <div className="province-impact-map-panel">

@@ -527,31 +527,34 @@ function renderProvinceTable(doc, items) {
   const rows = items.map((row) => ({
     province: String(row?.Provincia || '').replace(/Santo Domingo de (los|Los) Ts[aá]chilas/i, 'Santo Domingo'),
     deceased: n(row?.Fallecidos),
+    estimatedPeople: n(row?.EstimadasPersonas),
+    estimatedFamilies: n(row?.EstimadasFamilias),
+    estimatedHomes: n(row?.EstimadasViviendas),
     impacted: n(row?.ImpactadasPersonas),
     affectedHomes: n(row?.AfectadosViviendas),
     destroyedHomes: n(row?.DestruidosViviendas),
     roads: n(row?.AfectadosKilometros),
   })).filter((row) => row.province).sort((a, b) => b.impacted - a.impacted)
-  const body = rows.map((row) => [row.province, fmt(row.deceased), fmt(row.impacted), fmt(row.affectedHomes), fmt(row.destroyedHomes), fmt(row.roads, true)])
-  body.push(['Total', fmt(rows.reduce((a, x) => a + x.deceased, 0)), fmt(rows.reduce((a, x) => a + x.impacted, 0)), fmt(rows.reduce((a, x) => a + x.affectedHomes, 0)), fmt(rows.reduce((a, x) => a + x.destroyedHomes, 0)), fmt(rows.reduce((a, x) => a + x.roads, 0), true)])
+  const body = rows.map((row) => [row.province, fmt(row.deceased), fmt(row.estimatedPeople), fmt(row.estimatedFamilies), fmt(row.estimatedHomes), fmt(row.impacted), fmt(row.affectedHomes), fmt(row.destroyedHomes), fmt(row.roads, true)])
+  body.push(['Total', fmt(rows.reduce((a, x) => a + x.deceased, 0)), fmt(rows.reduce((a, x) => a + x.estimatedPeople, 0)), fmt(rows.reduce((a, x) => a + x.estimatedFamilies, 0)), fmt(rows.reduce((a, x) => a + x.estimatedHomes, 0)), fmt(rows.reduce((a, x) => a + x.impacted, 0)), fmt(rows.reduce((a, x) => a + x.affectedHomes, 0)), fmt(rows.reduce((a, x) => a + x.destroyedHomes, 0)), fmt(rows.reduce((a, x) => a + x.roads, 0), true)])
   const maximum = Math.max(1, ...rows.map((row) => row.impacted))
   autoTable(doc, {
     startY: 75,
     margin: { left: 190, right: 7 },
     tableWidth: 100,
-    head: [['Provincia', 'Personas\nfallecidas', 'Personas\nimpactadas', 'Viviendas\nafectadas', 'Viviendas\ndestruidas', 'Km vías\nafectadas']],
+    head: [['Provincia', 'Personas\nfallecidas', 'Personas\nestimadas', 'Familias\nestimadas', 'Viviendas\nestimadas', 'Personas\nimpactadas', 'Viviendas\nafectadas', 'Viviendas\ndestruidas', 'Km vías\nafectadas']],
     body,
     theme: 'plain',
-    styles: { font: 'BarlowCondensed', fontSize: 6.6, cellPadding: 0.08, halign: 'center', minCellHeight: 2.55 },
-    headStyles: { fillColor: COLORS.white, textColor: COLORS.navy, fontStyle: 'bold', fontSize: 6.3, lineWidth: 0 },
+    styles: { font: 'BarlowCondensed', fontSize: 5.8, cellPadding: 0.06, halign: 'center', minCellHeight: 2.55 },
+    headStyles: { fillColor: COLORS.white, textColor: COLORS.navy, fontStyle: 'bold', fontSize: 5.5, lineWidth: 0 },
     alternateRowStyles: { fillColor: [241, 246, 252] },
-    columnStyles: { 0: { halign: 'left', cellWidth: 22 }, 1: { cellWidth: 11 }, 2: { cellWidth: 16.75 }, 3: { cellWidth: 16.75 }, 4: { cellWidth: 16.75 }, 5: { cellWidth: 16.75 } },
+    columnStyles: { 0: { halign: 'left', cellWidth: 20 }, 1: { cellWidth: 8 }, 2: { cellWidth: 10 }, 3: { cellWidth: 10 }, 4: { cellWidth: 10 }, 5: { cellWidth: 11 }, 6: { cellWidth: 10 }, 7: { cellWidth: 11 }, 8: { cellWidth: 10 } },
     didParseCell: ({ cell, row, column, section }) => {
       if (section === 'head' && column.index === 0) cell.styles.halign = 'center'
       if (section !== 'body') return
       if (row.index === body.length - 1) {
         cell.styles.fillColor = COLORS.blue; cell.styles.textColor = COLORS.white; cell.styles.fontStyle = 'bold'
-      } else if (column.index === 2) {
+      } else if (column.index === 5) {
         const ratio = rows[row.index].impacted / maximum
         cell.styles.fillColor = ratio > 0.5 ? [245, 183, 64] : ratio > 0.1 ? [252, 216, 134] : [255, 242, 215]
       }

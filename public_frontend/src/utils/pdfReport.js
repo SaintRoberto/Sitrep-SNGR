@@ -1,7 +1,7 @@
 import jsPDFPackage from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { buildMunicipalCoeSummary, uniqueActiveCoeRows } from './coeConfig.js'
-import { highImpactEventMetaText, highImpactResponseActionGroups } from './highImpactEvents.js'
+import { highImpactEventMetaText, highImpactResponseActionGroups, normalizeHighImpactZone, sortHighImpactEventsByZone } from './highImpactEvents.js'
 import {
   buildProvinceImpactMap,
   ECUADOR_PROVINCES,
@@ -82,6 +82,8 @@ const EVENT_TYPES = [
 
 const DETAIL_COLUMNS = [
   ['__no__', 'No.', 'index'], ['Provincia', 'Provincia', 'text'], ['NumeroEventos', 'Nro. de eventos', 'number'],
+  ['EstimadasPersonas', 'Personas Estimadas', 'number'], ['EstimadasFamilias', 'Familias Estimadas', 'number'],
+  ['EstimadasViviendas', 'Viviendas Estimadas', 'number'],
   ['Fallecidos', 'Personas Fallecidas', 'number'], ['Heridos', 'Personas Heridas', 'number'],
   ['ImpactadasPersonas', 'Personas Impactadas', 'number', true], ['Extraviados', 'Personas Extraviadas', 'number'],
   ['AfectadosPersonas', 'Personas Afectadas', 'number'], ['DamnificadosPersonas', 'Personas Damnificadas', 'number'],
@@ -102,6 +104,9 @@ const DETAIL_COLUMNS = [
 
 const INDICATORS = [
   ['ImpactadasPersonas', 'Personas Impactadas', 'Afectación a Personas', 'total personas.png'],
+  ['EstimadasPersonas', 'Personas Estimadas', 'Afectación a Personas', 'total personas.png'],
+  ['EstimadasFamilias', 'Familias Estimadas', 'Afectación a Personas', '05 familias afectadas.png'],
+  ['EstimadasViviendas', 'Viviendas Estimadas', 'Afectación a Viviendas', 'vivienda afectada.png'],
   ['Extraviados', 'Personas Extraviadas', 'Afectación a Personas', '03 personas desaparecidas2.png'],
   ['Fallecidos', 'Personas Fallecidas', 'Afectación a Personas', '01 persona fallecida.png'],
   ['Heridos', 'Personas Heridas', 'Afectación a Personas', '02 personas heridas.png'],
@@ -179,6 +184,14 @@ function pct(value) {
   return `${n(value).toLocaleString('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
 }
 
+function tableNumber(value, decimals = false) {
+  return n(value) === 0 ? '-' : fmt(value, decimals)
+}
+
+function tablePercentage(value) {
+  return n(value) === 0 ? '-' : pct(value)
+}
+
 function humanize(key) {
   return String(key).replaceAll('_', ' ').replace(/([a-záéíóúñ])([A-ZÁÉÍÓÚÑ])/g, '$1 $2').trim()
 }
@@ -239,7 +252,7 @@ function reportDateOnly(value) {
 
 function tableValue(column, value) {
   if (isDateColumn(column)) return column.format ? column.format(value) : reportDate(value)
-  return ['number', 'decimal'].includes(column.type) ? fmt(value, column.type === 'decimal') : String(value ?? '')
+  return ['number', 'decimal'].includes(column.type) ? tableNumber(value, column.type === 'decimal') : String(value ?? '')
 }
 
 function periodMetadata(publishedAt, sitrepNumber, startDate, endDate) {
@@ -362,7 +375,9 @@ function renderHeader(doc, { assets, metadata, publishedAt, pageNumber, pageCoun
       doc.text(metadata.title, 193, 30.2, { align: 'right' })
     }
     font(doc, 'normal', 7.5, C.black)
-    doc.text('INFORME DE SITUACIÓN NACIONAL', 193, metadata.report24h ? 36.7 : 35.1, { align: 'right' })
+    doc.text(metadata.reportScope === 'provincial'
+      ? `INFORME DE SITUACIÓN PROVINCIAL - ${String(metadata.provinceName || '').toUpperCase()}`
+      : 'INFORME DE SITUACIÓN NACIONAL', 193, metadata.report24h ? 36.7 : 35.1, { align: 'right' })
     font(doc, 'normal', 5.5, C.black)
     doc.text(metadata.coverage, 193, metadata.report24h ? 40 : 38.4, { align: 'right' })
   }
@@ -416,19 +431,19 @@ function sourceLine(doc, currentY, metadata, note = '') {
   return currentY + (noteText ? 7.5 : 4)
 }
 
-function ranking(items, limit = 8) {
-  return items.map((row) => ({ provincia: String(row?.Provincia || '').trim(), impactadas: n(row?.ImpactadasPersonas), eventos: n(row?.NumeroEventos) }))
+function ranking(items, limit = 8, entityKey = 'Provincia') {
+  return items.map((row) => ({ provincia: String(row?.[entityKey] || '').trim(), impactadas: n(row?.ImpactadasPersonas), eventos: n(row?.NumeroEventos) }))
     .filter((row) => row.provincia && (row.impactadas || row.eventos))
     .sort((a, b) => b.impactadas - a.impactadas || b.eventos - a.eventos).slice(0, limit)
 }
 
-function importantPoints({ items, tipoLluviasItems, asistenciaItems, eventosMesItems, dpaTotals, metadata }) {
+function importantPoints({ items, tipoLluviasItems, asistenciaItems, eventosMesItems, dpaTotals, metadata, reportScope = 'national' }) {
   const bullets = []
   const total = sum(tipoLluviasItems, 'NumeroEventos') || sum(items, 'NumeroEventos')
   const types = EVENT_TYPES.map((type) => ({ ...type, total: sum(tipoLluviasItems, type.key) }))
     .filter((type) => type.total > 0).sort((a, b) => b.total - a.total).slice(0, 5)
   if (total > 0) {
-    const provinces = Number.isFinite(Number(dpaTotals?.TotalProvincias)) ? Number(dpaTotals.TotalProvincias) : unique(items, ['Provincia'])
+    const provinces = reportScope === 'provincial' ? 0 : (Number.isFinite(Number(dpaTotals?.TotalProvincias)) ? Number(dpaTotals.TotalProvincias) : unique(items, ['Provincia']))
     const cantons = Number.isFinite(Number(dpaTotals?.TotalCantones)) ? Number(dpaTotals.TotalCantones) : unique(items, ['Canton', 'CantonNombre'])
     const parishes = Number.isFinite(Number(dpaTotals?.TotalParroquias)) ? Number(dpaTotals.TotalParroquias) : unique(items, ['Parroquia', 'ParroquiaNombre'])
     const segments = [
@@ -449,9 +464,10 @@ function importantPoints({ items, tipoLluviasItems, asistenciaItems, eventosMesI
     }
     bullets.push(segments)
   }
-  const top = ranking(items)
+  const entityKey = reportScope === 'provincial' ? 'Canton' : 'Provincia'
+  const top = ranking(items, 8, entityKey)
   if (top.length) bullets.push([
-    { text: 'Durante el período seleccionado, las provincias con mayor impacto a la población son:' },
+    { text: `Durante el período seleccionado, los ${reportScope === 'provincial' ? 'cantones' : 'territorios'} con mayor impacto a la población son:` },
     { text: `${top.map((row) => row.provincia).join(', ')}.`, bold: true },
   ])
   const monthlyRows = eventosMesItems.map((row) => ({
@@ -766,7 +782,7 @@ function isHorizontalEntityHeader(column) {
   if (!column) return false
   const key = String(column.key || '').trim().toLowerCase()
   const label = String(column.label || '').trim().toLowerCase()
-  return key === '__no__' || /^provincias?$/.test(key) || /^(no\.?|nro\.?|provincias?)$/.test(label)
+  return key === '__no__' || /^(provincias?|canton)$/.test(key) || /^(no\.?|nro\.?|provincias?|cantón)$/.test(label)
 }
 
 function alignHorizontalEntityHeader(cell, column, section) {
@@ -788,25 +804,25 @@ function keepNumericCellSingleLine(doc, cell, cellWidth) {
   if (textWidth > availableWidth) cell.styles.fontSize = Math.max(2.4, currentSize * (availableWidth / textWidth) * 0.96)
 }
 
-function eventColumns(items) {
+function eventColumns(items, entityKey = 'Provincia', entityLabel = 'Provincia') {
   if (!items.length) return []
   const known = new Set(EVENT_TYPES.map((type) => type.key))
   const dynamic = [...new Set(items.flatMap((row) => Object.keys(row || {})))]
-    .filter((key) => !['Provincia', 'ProvinciaID', 'NumeroEventos'].includes(key) && !known.has(key))
+    .filter((key) => ![entityKey, 'Provincia', 'ProvinciaID', 'CantonID', 'NumeroEventos'].includes(key) && !known.has(key))
     .map((key) => ({ key, label: humanize(key) }))
   const types = [...EVENT_TYPES, ...dynamic]
     .filter((type) => has(items, type.key) && sum(items, type.key) !== 0)
     .sort((left, right) => sum(items, right.key) - sum(items, left.key))
   return [
     { key: '__no__', label: 'No.', type: 'index' },
-    { key: 'Provincia', label: 'Provincia', type: 'text' },
+    { key: entityKey, label: entityLabel, type: 'text' },
     ...types.map((type) => ({ ...type, type: 'number', vertical: true })),
     { key: '__total__', label: 'Total', type: 'number' },
   ]
 }
 
-function renderEventsTable(doc, currentY, items, metadata) {
-  const columns = eventColumns(items)
+function renderEventsTable(doc, currentY, items, metadata, entityKey = 'Provincia', entityLabel = 'Provincia') {
+  const columns = eventColumns(items, entityKey, entityLabel)
   if (!columns.length || !has(items, 'NumeroEventos') || sum(items, 'NumeroEventos') === 0) return currentY
   currentY = renderSectionTitle(doc, currentY + 2, '3', 'Eventos Adversos y Afectaciones - Resumen')
   const totalEvents = sum(items, 'NumeroEventos')
@@ -819,7 +835,7 @@ function renderEventsTable(doc, currentY, items, metadata) {
   const sorted = [...items].sort((a, b) => n(b?.NumeroEventos) - n(a?.NumeroEventos))
   const body = sorted.map((row, index) => columns.map((column) => column.type === 'index' ? index + 1
     : column.type === 'text' ? String(row?.[column.key] ?? '')
-      : column.key === '__total__' ? fmt(row?.NumeroEventos ?? 0) : fmt(row?.[column.key] ?? 0)))
+      : column.key === '__total__' ? tableNumber(row?.NumeroEventos ?? 0) : tableNumber(row?.[column.key] ?? 0)))
   body.push(columns.map((column) => column.type === 'index' ? ''
     : column.type === 'text' ? 'Total'
       : column.key === '__total__' ? fmt(totalEvents) : fmt(sum(items, column.key))))
@@ -842,18 +858,17 @@ function renderEventsTable(doc, currentY, items, metadata) {
   autoTable(doc, {
     startY: currentY, head: [columns.map((column) => column.label)], body, theme: 'grid', tableWidth: eventsTableWidth,
     margin: { left: eventsTableMargin, right: eventsTableMargin, top: PAGE.top, bottom: PAGE.height - PAGE.bottom },
-    styles: { font: 'BarlowCondensed', fontSize: 6.1, cellPadding: 0.55, halign: 'center', valign: 'middle', lineWidth: 0.12, lineColor: C.line, minCellHeight: 4 },
+    styles: { font: 'BarlowCondensed', fontSize: 6.1, cellPadding: 0.35, halign: 'center', valign: 'middle', lineWidth: 0.12, lineColor: C.line, minCellHeight: 3.7 },
     headStyles: { fillColor: C.navy, textColor: C.white, minCellHeight: 30, fontSize: 6 },
     alternateRowStyles: { fillColor: C.alternate }, columnStyles, rowPageBreak: 'avoid', showHead: 'everyPage',
     didParseCell: ({ cell, column, row, section }) => {
       alignHorizontalEntityHeader(cell, columns[column.index], section)
       if (section === 'head' && columns[column.index]?.vertical) cell.text = ['']
       if (section !== 'body') return
-      if (column.index >= 1) cell.styles.fontStyle = 'bold'
       if (row.index === body.length - 2) Object.assign(cell.styles, { fillColor: C.navy, textColor: C.white, fontStyle: 'bold' })
       else if (row.index === body.length - 1) {
         if (column.index < 2 || column.index === columns.length - 1) {
-          Object.assign(cell.styles, { fillColor: C.navy, textColor: C.white, fontStyle: 'bold' })
+          Object.assign(cell.styles, { fillColor: C.navy, textColor: C.white, fontStyle: 'normal' })
         } else cell.styles.fillColor = heat(sum(items, columns[column.index].key), maxEventTypeTotal)
       } else if (columns[column.index]?.key === '__total__') cell.styles.fillColor = heat(n(sorted[row.index]?.NumeroEventos), maxEvents)
       if (column.index >= 2) keepNumericCellSingleLine(doc, cell, column.index === columns.length - 1 ? 10 : eventWidth)
@@ -910,17 +925,19 @@ function renderAffectationsSummary(doc, currentY, items, viasItems, assets, meta
   return sourceLine(doc, currentY, metadata) + 2
 }
 
-function renderProvinceDetail(doc, currentY, items, metadata, sectionNumber = '4') {
-  const columns = DETAIL_COLUMNS.filter((column) => ['__no__', 'Provincia'].includes(column.key)
+function renderProvinceDetail(doc, currentY, items, metadata, sectionNumber = '4', entityKey = 'Provincia', entityLabel = 'Provincia') {
+  const columns = DETAIL_COLUMNS
+    .map((column) => column.key === 'Provincia' ? { ...column, key: entityKey, label: entityLabel } : column)
+    .filter((column) => ['__no__', entityKey].includes(column.key)
     || (has(items, column.key) && sum(items, column.key) !== 0))
   if (!items.length || columns.length < 2) return currentY
   currentY = ensurePageSpace(doc, currentY, 70)
-  currentY = renderSectionTitle(doc, currentY, sectionNumber, 'Detalle de afectaciones por provincias')
-  const top = ranking(items, 4)
+  currentY = renderSectionTitle(doc, currentY, sectionNumber, `Detalle de afectaciones por ${entityKey === 'Canton' ? 'cantones' : 'provincias'}`)
+  const top = ranking(items, 4, entityKey)
   if (top.length) {
     const [first, ...rest] = top
     const segments = [
-      { text: 'La provincia con mayor impacto a la población es' },
+      { text: `El ${entityKey === 'Canton' ? 'cantón' : 'territorio'} con mayor impacto a la población es` },
       { text: `${first.provincia} con ${fmt(first.impactadas)} personas impactadas en ${fmt(first.eventos)} eventos${rest.length ? ',' : '.'}`, bold: true },
     ]
     if (rest.length) {
@@ -937,7 +954,7 @@ function renderProvinceDetail(doc, currentY, items, metadata, sectionNumber = '4
     || n(b?.NumeroEventos) - n(a?.NumeroEventos)
   ))
   const body = sorted.map((row, index) => columns.map((column) => column.type === 'index' ? index + 1
-    : column.type === 'text' ? String(row?.[column.key] ?? '') : fmt(row?.[column.key] ?? 0, column.type === 'decimal')))
+    : column.type === 'text' ? String(row?.[column.key] ?? '') : tableNumber(row?.[column.key] ?? 0, column.type === 'decimal')))
   body.push(columns.map((column) => column.type === 'index' ? '' : column.type === 'text' ? 'Total' : fmt(sum(items, column.key), column.type === 'decimal')))
   const fixed = 29.5, numericWidth = (PAGE.contentWidth - fixed) / Math.max(columns.length - 2, 1)
   const columnStyles = { 0: { cellWidth: 5.5 }, 1: { cellWidth: 24, halign: 'left', overflow: 'linebreak' } }
@@ -956,7 +973,6 @@ function renderProvinceDetail(doc, currentY, items, metadata, sectionNumber = '4
       alignHorizontalEntityHeader(cell, columns[column.index], section)
       if (section === 'head' && column.index >= 2) cell.text = ['']
       if (section !== 'body') return
-      if (column.index >= 1) cell.styles.fontStyle = 'bold'
       if (row.index === body.length - 1) Object.assign(cell.styles, { fillColor: C.navy, textColor: C.white, fontStyle: 'bold' })
       else if (columns[column.index]?.key === 'ImpactadasPersonas') cell.styles.fillColor = heat(n(sorted[row.index]?.ImpactadasPersonas), maxPeople)
       else if (columns[column.index]?.key === 'NumeroEventos') cell.styles.fillColor = heat(n(sorted[row.index]?.NumeroEventos), maxEvents)
@@ -969,8 +985,8 @@ function renderProvinceDetail(doc, currentY, items, metadata, sectionNumber = '4
   return sourceLine(doc, doc.lastAutoTable.finalY + 3, metadata, 'Nota: Personas impactadas incluye personas afectadas y damnificadas.') + 2
 }
 
-function renderProvinceImpactChart(doc, currentY, items, metadata) {
-  const rows = items.map((row) => ({ label: provinceChartLabel(row?.Provincia), events: n(row?.NumeroEventos), people: n(row?.ImpactadasPersonas) }))
+function renderProvinceImpactChart(doc, currentY, items, metadata, entityKey = 'Provincia') {
+  const rows = items.map((row) => ({ label: entityKey === 'Canton' ? String(row?.Canton || '').trim() : provinceChartLabel(row?.Provincia), events: n(row?.NumeroEventos), people: n(row?.ImpactadasPersonas) }))
     .filter((row) => row.label && (row.events || row.people)).sort((a, b) => b.people - a.people || b.events - a.events)
   if (!rows.length || !has(items, 'ImpactadasPersonas')) return currentY
   currentY = ensurePageSpace(doc, currentY, 78)
@@ -989,7 +1005,7 @@ function renderProvinceImpactChart(doc, currentY, items, metadata) {
     || tickPositions.some((tick, index) => tick !== barCenters[index])) {
     throw new Error('Las provincias, barras, centros, ticks y eventos de la gráfica no están alineados.')
   }
-  font(doc, 'normal', 12, C.gray); doc.text('Número de eventos vs Personas Impactadas por provincia', PAGE.width / 2, currentY + 4, { align: 'center' })
+  font(doc, 'normal', 12, C.gray); doc.text(`Número de eventos vs Personas Impactadas por ${entityKey === 'Canton' ? 'cantón' : 'provincia'}`, PAGE.width / 2, currentY + 4, { align: 'center' })
   for (let index = 0; index <= 4; index += 1) {
     const gridY = y + height - (height * index / 4)
     doc.setDrawColor(225, 225, 225); doc.setLineWidth(0.12); doc.line(x, gridY, x + width, gridY)
@@ -1101,10 +1117,10 @@ function renderMonthlySummary(doc, currentY, items, metadata) {
   ]
   const body = rows.map((row) => columns.map((column) => {
     if (column.key === 'month') return row.month
-    if (column.key === 'events') return fmtInteger(row.events)
-    if (column.key === 'people') return fmtInteger(row.people)
-    if (column.key === 'eventPct') return pct(row.events / totalEvents * 100)
-    return pct(row.people / totalPeople * 100)
+    if (column.key === 'events') return tableNumber(row.events)
+    if (column.key === 'people') return tableNumber(row.people)
+    if (column.key === 'eventPct') return tablePercentage(row.events / totalEvents * 100)
+    return tablePercentage(row.people / totalPeople * 100)
   }))
   body.push(columns.map((column) => column.total))
   const maxMonthlyEvents = Math.max(1, ...rows.map((row) => row.events))
@@ -1122,7 +1138,6 @@ function renderMonthlySummary(doc, currentY, items, metadata) {
         return
       }
       const columnKey = columns[column.index]?.key
-      if (columnKey !== 'month') cell.styles.fontStyle = 'bold'
       if (columnKey === 'eventPct') cell.styles.fillColor = heat(rows[row.index].events, maxMonthlyEvents)
       if (columnKey === 'peoplePct') cell.styles.fillColor = heat(rows[row.index].people, maxMonthlyPeople)
     },
@@ -1265,7 +1280,7 @@ function renderGenericTable(doc, currentY, items, options = {}) {
       if (section === 'head' && isVerticalHeader(columns[column.index], column.index)) cell.text = ['']
       if (section === 'body' && options.total && row.index === body.length - 1) Object.assign(cell.styles, { fillColor: C.navy, textColor: C.white, fontStyle: 'bold' })
       const isRequestedBoldColumn = options.boldColumns?.includes(columns[column.index]?.key)
-      if (section === 'body' && (isBoldEntityColumn(columns[column.index]) || ['number', 'decimal'].includes(columns[column.index]?.type) || isRequestedBoldColumn)) cell.styles.fontStyle = 'bold'
+      if (section === 'body' && isRequestedBoldColumn) cell.styles.fontStyle = 'bold'
       if (section === 'body' && ['number', 'decimal'].includes(columns[column.index]?.type)) keepNumericCellSingleLine(doc, cell, columnWidths[column.index])
     },
     didDrawCell: ({ cell, column, section }) => {
@@ -1353,7 +1368,7 @@ function renderAssistanceTable(doc, currentY, items, introSegments, metadata) {
   })
   currentY = renderGenericTable(doc, currentY, items, {
     priority: ['Provincias', 'Provincia', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes'],
-    excludeKeys: ['ProvinciaID'],
+    excludeKeys: ['ProvinciaID', 'CantonID'],
     total: true,
     fontSize: 5.6,
   })
@@ -1541,7 +1556,7 @@ function renderCoeTable(doc, currentY, items, columns, options = {}) {
   if (!items.length) return currentY
   const body = items.map((row, rowIndex) => columns.map((column) => {
     if (column.key === '__no__') return rowIndex + 1
-    if (column.key === 'FechaInicial') return declarationDate(row?.[column.key]) || '--'
+    if (['FechaInicial', 'FechaCierre'].includes(column.key)) return declarationDate(row?.[column.key]) || '--'
     if (column.key === 'PorcentajeActivacion') return `${Number(row?.[column.key]) || 0}%`
     return String(row?.[column.key] ?? '--')
   }))
@@ -1578,11 +1593,16 @@ function renderCoeTable(doc, currentY, items, columns, options = {}) {
   return doc.lastAutoTable.finalY + 6
 }
 
-function renderActivatedCoes(doc, currentY, nationalItems, provincialItems, municipalItems, parishItems, metadata) {
+function renderActivatedCoes(doc, currentY, nationalItems, provincialItems, municipalItems, parishItems, metadata, reportScope = 'national', provinceName = '') {
   const national = uniqueActiveCoeRows(nationalItems, ['TipoCOE'])[0] || null
   const provincial = uniqueActiveCoeRows(provincialItems, ['Provincia'])
     .sort((left, right) => String(left?.Provincia || '').localeCompare(String(right?.Provincia || ''), 'es'))
-  const municipal = buildMunicipalCoeSummary(municipalItems)
+  const nationalMunicipal = buildMunicipalCoeSummary(municipalItems)
+  const provincialMunicipalRow = nationalMunicipal.rows.find((row) => String(row.Provincia).localeCompare(provinceName, 'es', { sensitivity: 'base' }) === 0)
+  const municipal = reportScope === 'provincial' && provincialMunicipalRow ? {
+    rows: [provincialMunicipalRow], totalCantons: provincialMunicipalRow.TotalCantones,
+    totalActive: provincialMunicipalRow.CantonesActivos, globalPercentage: provincialMunicipalRow.PorcentajeActivacion,
+  } : nationalMunicipal
   const parish = uniqueActiveCoeRows(parishItems, ['Provincia', 'Canton', 'Parroquia'])
     .sort((left, right) => String(left?.Provincia || '').localeCompare(String(right?.Provincia || ''), 'es'))
   if (!national && !provincial.length && !municipal.totalActive && !parish.length) return currentY
@@ -1613,7 +1633,7 @@ function renderActivatedCoes(doc, currentY, nationalItems, provincialItems, muni
   }
 
   if (municipal.totalActive) {
-    currentY = renderCoeSubtitle(doc, currentY, `A nivel nacional, se registran ${fmt(municipal.totalActive)} COE Cantonales activos de un total de ${fmt(municipal.totalCantons)} cantones, lo que representa una activación global del ${municipal.globalPercentage}%.`)
+    currentY = renderCoeSubtitle(doc, currentY, `${reportScope === 'provincial' ? `En la provincia de ${provinceName}` : 'A nivel nacional'}, se registran ${fmt(municipal.totalActive)} COE Cantonales activos de un total de ${fmt(municipal.totalCantons)} cantones, lo que representa una activación del ${municipal.globalPercentage}%.`)
     const municipalRows = [
       ...municipal.rows,
       { Provincia: 'Total', TotalCantones: municipal.totalCantons, CantonesActivos: municipal.totalActive, PorcentajeActivacion: municipal.globalPercentage },
@@ -1624,6 +1644,19 @@ function renderActivatedCoes(doc, currentY, nationalItems, provincialItems, muni
       { key: 'CantonesActivos', label: 'Nro. de COE Cantonales Activos', width: 38 },
       { key: 'PorcentajeActivacion', label: '% de COE cantonales activos', width: 32 },
     ], { tableWidth: 132, percentageColumn: 3, totalRowIndex: municipalRows.length - 1 })
+
+    if (reportScope === 'provincial') {
+      const cantonalDetail = uniqueActiveCoeRows(municipalItems, ['Provincia', 'Canton'])
+        .sort((left, right) => String(left?.Canton || '').localeCompare(String(right?.Canton || ''), 'es'))
+      currentY = renderCoeSubtitle(doc, currentY, `Detalle de ${fmt(cantonalDetail.length)} COE cantonales activos:`)
+      currentY = renderCoeTable(doc, currentY, cantonalDetail, [
+        { key: '__no__', label: 'Nro.', width: 9 },
+        { key: 'Canton', label: 'Cantón', width: 43 },
+        { key: 'FechaInicial', label: 'Fecha de activación', width: 30 },
+        { key: 'FechaCierre', label: 'Fecha de cierre', width: 28 },
+        { key: 'Estado', label: 'Estado', width: 22 },
+      ], { tableWidth: 132 })
+    }
   }
 
   if (parish.length) {
@@ -1640,7 +1673,7 @@ function renderActivatedCoes(doc, currentY, nationalItems, provincialItems, muni
   return currentY
 }
 
-function renderDeclarations(doc, currentY, alertDeclarations, emergencyDeclarations, nationalCoeItems, provincialCoeItems, municipalCoeItems, parishCoeItems, metadata) {
+function renderDeclarations(doc, currentY, alertDeclarations, emergencyDeclarations, nationalCoeItems, provincialCoeItems, municipalCoeItems, parishCoeItems, metadata, reportScope = 'national', provinceName = '') {
   const hasCoeData = nationalCoeItems.length || provincialCoeItems.length || municipalCoeItems.length || parishCoeItems.length
   if (!alertDeclarations.length && !emergencyDeclarations.length && !hasCoeData) return currentY
   currentY = renderSectionTitle(doc, currentY + 2, '7', 'Declaratorias emitidas y COE activados')
@@ -1653,7 +1686,7 @@ function renderDeclarations(doc, currentY, alertDeclarations, emergencyDeclarati
     { text: 'Decreto ejecutivo Nro. 485, firmado el 31 de agosto de 2026, por el presidente del Ecuador Daniel Noboa Azin, resuelve declarar', bold: true },
     { text: 'como prioridad nacional la continuidad y el fortalecimiento de las acciones de prevención y preparación frente a los posibles efectos del fenómeno El Niño en el territorio nacional, así como la ejecución de las acciones de respuesta y recuperación que correspondan, en función de la evolución del evento y los escenarios de riesgos, en el marco de la Alerta Roja declarada en todo el territorio nacional, mediante Resolución No. SNGR-238-2026, del 29 de agosto de 2026.' },
   ], { fontSize: 8.2, lineHeight: 4, estimatedHeight: 32 })
-  currentY = renderActivatedCoes(doc, currentY, nationalCoeItems, provincialCoeItems, municipalCoeItems, parishCoeItems, metadata)
+  currentY = renderActivatedCoes(doc, currentY, nationalCoeItems, provincialCoeItems, municipalCoeItems, parishCoeItems, metadata, reportScope, provinceName)
   return sourceLine(doc, currentY, metadata)
 }
 
@@ -1710,8 +1743,8 @@ function renderHighImpactEvents(doc, currentY, items, metadata, alwaysShow = fal
   currentY = renderPagedText(doc, currentY, 'A continuación, se detallan los eventos adversos relevantes de este periodo:', { fontSize: 8.7, after: 2.5 })
 
   let activeZone = null
-  items.forEach((item) => {
-    const zone = String(item?.Zona ?? '').trim() || 'Sin zona'
+  sortHighImpactEventsByZone(items).forEach((item) => {
+    const zone = normalizeHighImpactZone(item?.Zona)
     if (zone !== activeZone) {
       currentY = ensurePageSpace(doc, currentY, 12)
       font(doc, 'italic', 9.2, [11, 31, 120])
@@ -1841,10 +1874,12 @@ function renderSitrepSignoffs(doc, currentY, analystName, analystEmail, reportNa
   return currentY + 24
 }
 
-function renderProvinceImpactMap(doc, currentY, items, analystName, analystEmail) {
+function renderProvinceImpactMap(doc, currentY, items, analystName, analystEmail, reportScope = 'national', provinceName = '') {
   if (!items.length || !has(items, 'ImpactadasPersonas')) return currentY
   doc.addPage('a4', 'portrait')
-  currentY = renderSectionTitle(doc, PAGE.top, '9', 'Mapa de Personas Impactadas por lluvias a Nivel Nacional')
+  currentY = renderSectionTitle(doc, PAGE.top, '9', reportScope === 'provincial'
+    ? `Mapa de Personas Impactadas por lluvias en la provincia de ${provinceName}`
+    : 'Mapa de Personas Impactadas por lluvias a Nivel Nacional')
   const summary = buildProvinceImpactMap(items)
   const mapWidth = 145
   const mapX = PAGE.left + (PAGE.contentWidth - mapWidth) / 2
@@ -1897,6 +1932,8 @@ export async function buildEventosLluviasPdf({
   analystName = '',
   analystEmail = '',
   report24h = false,
+  reportScope = 'national',
+  provinceName = '',
   importantPointLines = null,
   publishedAt = new Date(), startDate = null, endDate = null, assetBaseUrl = null,
 } = {}) {
@@ -1907,24 +1944,26 @@ export async function buildEventosLluviasPdf({
   const metadata = report24h
     ? { ...baseMetadata, report24h: true, title: `Reporte de lluvias con incidencia del Evento El Niño, del ${baseMetadata.startLong} al ${baseMetadata.endLong}` }
     : baseMetadata
+  metadata.reportScope = reportScope
+  metadata.provinceName = provinceName
+  const entityKey = reportScope === 'provincial' ? 'Canton' : 'Provincia'
+  const entityLabel = reportScope === 'provincial' ? 'Cantón' : 'Provincia'
   let currentY = PAGE.firstTop
-  currentY = renderImportantPoints(doc, currentY, { items, tipoLluviasItems, asistenciaItems, eventosMesItems, dpaTotals, metadata, affectationLevel, importantPointLines })
+  currentY = renderImportantPoints(doc, currentY, { items, tipoLluviasItems, asistenciaItems, eventosMesItems, dpaTotals, metadata, affectationLevel, importantPointLines, reportScope })
   if (!report24h) currentY = renderHydrometeorology(doc, currentY, hydrometeorology)
   if (!report24h) currentY = renderWaterBodies(doc, currentY, waterBodiesOverflowed, waterBodiesRising, metadata)
-  currentY = renderEventsTable(doc, currentY, tipoLluviasItems, metadata)
+  currentY = renderEventsTable(doc, currentY, tipoLluviasItems, metadata, entityKey, entityLabel)
   if (!report24h) currentY = renderAffectationsSummary(doc, currentY, items, viasCategoriaItems, assets, metadata)
-  currentY = renderProvinceDetail(doc, currentY, items, metadata, report24h ? '4.2' : '4')
-  if (!report24h) currentY = renderProvinceImpactChart(doc, currentY, items, metadata)
+  currentY = renderProvinceDetail(doc, currentY, items, metadata, report24h ? '4.2' : '4', entityKey, entityLabel)
+  if (!report24h) currentY = renderProvinceImpactChart(doc, currentY, items, metadata, entityKey)
   if (!report24h) currentY = renderMonthlySummary(doc, currentY, eventosMesItems, metadata)
   if (!report24h) currentY = renderTemporaryShelters(doc, currentY, alojamientosItems, alojamientosCerradosItems, alojamientosImplementadosItems, metadata)
   if (!report24h) currentY = renderAssistance(doc, currentY, asistenciaItems, asistenciaSNDGIRDItems, metadata)
-  if (!report24h) currentY = renderDeclarations(doc, currentY, alertDeclarations, emergencyDeclarations, nationalCoeItems, provincialCoeItems, municipalCoeItems, parishCoeItems, metadata)
+  if (!report24h) currentY = renderDeclarations(doc, currentY, alertDeclarations, emergencyDeclarations, nationalCoeItems, provincialCoeItems, municipalCoeItems, parishCoeItems, metadata, reportScope, provinceName)
   currentY = renderHighImpactEvents(doc, currentY, highImpactEvents, metadata, report24h)
-  if (report24h) {
-    currentY = ensurePageSpace(doc, currentY + 5, 30)
-    renderSitrepSignoffs(doc, currentY, analystName, analystEmail, 'Reporte 24 horas')
-  }
-  else renderProvinceImpactMap(doc, currentY, items, analystName, analystEmail)
+  if (!report24h) renderProvinceImpactMap(doc, currentY, reportScope === 'provincial'
+    ? [{ Provincia: provinceName, ImpactadasPersonas: sum(items, 'ImpactadasPersonas') }]
+    : items, analystName, analystEmail, reportScope, provinceName)
   decoratePages(doc, { assets, metadata, publishedAt })
   return doc
 }

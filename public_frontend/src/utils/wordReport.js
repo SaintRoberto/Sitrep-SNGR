@@ -22,7 +22,7 @@ import {
   WidthType,
 } from 'docx'
 import { buildMunicipalCoeSummary, uniqueActiveCoeRows } from './coeConfig.js'
-import { highImpactEventMetaText, highImpactResponseActionGroups } from './highImpactEvents.js'
+import { highImpactEventMetaText, highImpactResponseActionGroups, normalizeHighImpactZone, sortHighImpactEventsByZone } from './highImpactEvents.js'
 import {
   buildProvinceImpactMap,
   ECUADOR_PROVINCES,
@@ -77,6 +77,9 @@ const EVENT_TYPES = [
 
 const SINGLE_LINE_DETAIL_KEYS = new Set([
   'ImpactadasPersonas',
+  'EstimadasPersonas',
+  'EstimadasFamilias',
+  'EstimadasViviendas',
   'AfectadosPersonas',
   'DamnificadosPersonas',
   'AfectadosFamilias',
@@ -89,6 +92,8 @@ const SINGLE_LINE_DETAIL_KEYS = new Set([
 
 const DETAIL_COLUMNS = [
   ['Provincia', 'Provincia', 'text'], ['NumeroEventos', 'Nro. de eventos', 'number'],
+  ['EstimadasPersonas', 'Personas estimadas', 'number'], ['EstimadasFamilias', 'Familias estimadas', 'number'],
+  ['EstimadasViviendas', 'Viviendas estimadas', 'number'],
   ['Fallecidos', 'Personas fallecidas', 'number'], ['Heridos', 'Personas heridas', 'number'],
   ['ImpactadasPersonas', 'Personas impactadas', 'number'], ['Extraviados', 'Personas extraviadas', 'number'],
   ['AfectadosPersonas', 'Personas afectadas', 'number'], ['DamnificadosPersonas', 'Personas damnificadas', 'number'],
@@ -108,6 +113,9 @@ const DETAIL_COLUMNS = [
 
 const INDICATORS = [
   ['ImpactadasPersonas', 'Personas Impactadas', 'Afectación a Personas', 'total personas.png'],
+  ['EstimadasPersonas', 'Personas Estimadas', 'Afectación a Personas', 'total personas.png'],
+  ['EstimadasFamilias', 'Familias Estimadas', 'Afectación a Personas', '05 familias afectadas.png'],
+  ['EstimadasViviendas', 'Viviendas Estimadas', 'Afectación a Viviendas', 'vivienda afectada.png'],
   ['Extraviados', 'Personas Extraviadas', 'Afectación a Personas', '03 personas desaparecidas2.png'],
   ['Fallecidos', 'Personas Fallecidas', 'Afectación a Personas', '01 persona fallecida.png'],
   ['Heridos', 'Personas Heridas', 'Afectación a Personas', '02 personas heridas.png'],
@@ -232,8 +240,9 @@ function reportDateOnly(value) {
 }
 
 function tableValue(column, raw, row, rowIndex) {
-  if (column?.integer) return fmtInteger(raw)
   if (isDateColumn(column)) return column.format ? column.format(raw, row, rowIndex) : reportDate(raw)
+  if ((column?.integer || ['number', 'decimal'].includes(column?.type)) && n(raw) === 0) return '-'
+  if (column?.integer) return fmtInteger(raw)
   return column.format ? column.format(raw, row, rowIndex) : String(raw ?? '')
 }
 
@@ -575,12 +584,11 @@ function dataTable(columns, rows, options = {}) {
       const formatted = tableValue(column, raw, row, rowIndex)
       const displayed = column.singleLine ? keepNumericValueTogether(formatted) : formatted
       const isTotal = options.totalRowIndex === rowIndex
-      const isPercentage = Boolean(row?.__isPercentage__)
       const columnFill = typeof column.fill === 'function' ? column.fill(raw, row, rowIndex) : column.fill
       const columnColor = typeof column.color === 'function' ? column.color(raw, row, rowIndex) : column.color
       return tableCell(displayed, {
         width: widths[columnIndex],
-        bold: isTotal || isPercentage || column.bold || ['number', 'decimal'].includes(column.type),
+        bold: isTotal || column.bold,
         fill: isTotal ? COLORS.navy : (columnFill || (rowIndex % 2 ? COLORS.alternate : COLORS.white)),
         color: isTotal ? COLORS.white : (columnColor || COLORS.black),
         fontSize: options.fontSize || 13,
@@ -645,25 +653,28 @@ function detectColumns(items, priority = []) {
     })
 }
 
-function importantPoints({ items, tipoLluviasItems, asistenciaItems, eventosMesItems, dpaTotals, metadata }) {
+function importantPoints({ items, tipoLluviasItems, asistenciaItems, eventosMesItems, dpaTotals, metadata, reportScope = 'national' }) {
   const points = []
   const total = sum(tipoLluviasItems, 'NumeroEventos') || sum(items, 'NumeroEventos')
   const types = EVENT_TYPES.map((type) => ({ ...type, total: sum(tipoLluviasItems, type.key) }))
     .filter((type) => type.total > 0).sort((a, b) => b.total - a.total).slice(0, 5)
   if (total > 0) {
-    const provinces = Number.isFinite(Number(dpaTotals?.TotalProvincias)) ? Number(dpaTotals.TotalProvincias) : unique(items, ['Provincia'])
+    const provinces = reportScope === 'provincial' ? 0 : (Number.isFinite(Number(dpaTotals?.TotalProvincias)) ? Number(dpaTotals.TotalProvincias) : unique(items, ['Provincia']))
     const cantons = Number.isFinite(Number(dpaTotals?.TotalCantones)) ? Number(dpaTotals.TotalCantones) : unique(items, ['Canton', 'CantonNombre'])
     const parishes = Number.isFinite(Number(dpaTotals?.TotalParroquias)) ? Number(dpaTotals.TotalParroquias) : unique(items, ['Parroquia', 'ParroquiaNombre'])
     points.push([
       [`Desde el ${metadata.startTitle} hasta la fecha, se han registrado `, false], [`${fmt(total)} eventos adversos por lluvias`, true],
-      [` afectando a ${fmt(provinces)} provincias, ${fmt(cantons)} cantones y ${fmt(parishes)} parroquias. `, false],
+      [reportScope === 'provincial'
+        ? ` afectando a ${fmt(cantons)} cantones y ${fmt(parishes)} parroquias. `
+        : ` afectando a ${fmt(provinces)} provincias, ${fmt(cantons)} cantones y ${fmt(parishes)} parroquias. `, false],
       ['Los eventos más recurrentes corresponden a: ', false],
       [types.map((type) => `${type.label.toLowerCase()} (${pct(type.total / total * 100)})`).join(', ') + '.', true],
     ])
   }
-  const top = items.map((row) => ({ provincia: String(row?.Provincia || '').trim(), impactadas: n(row?.ImpactadasPersonas), eventos: n(row?.NumeroEventos) }))
+  const entityKey = reportScope === 'provincial' ? 'Canton' : 'Provincia'
+  const top = items.map((row) => ({ provincia: String(row?.[entityKey] || '').trim(), impactadas: n(row?.ImpactadasPersonas), eventos: n(row?.NumeroEventos) }))
     .filter((row) => row.provincia && (row.impactadas || row.eventos)).sort((a, b) => b.impactadas - a.impactadas || b.eventos - a.eventos).slice(0, 8)
-  if (top.length) points.push([['Durante el período seleccionado, las provincias con mayor impacto a la población son: ', false], [`${top.map((row) => row.provincia).join(', ')}.`, true]])
+  if (top.length) points.push([[`Durante el período seleccionado, los ${reportScope === 'provincial' ? 'cantones' : 'territorios'} con mayor impacto a la población son: `, false], [`${top.map((row) => row.provincia).join(', ')}.`, true]])
   const monthlyRows = eventosMesItems.map((row) => ({
     month: String(row?.mes || '').trim(),
     events: n(row?.eventos),
@@ -1241,8 +1252,12 @@ export async function buildEventosLluviasWord({
   nationalCoeItems = [], provincialCoeItems = [], municipalCoeItems = [], parishCoeItems = [], highImpactEvents = [],
   analystName = '', analystEmail = '', publishedAt = new Date(), startDate = null, endDate = null, assetBaseUrl = null,
   report24h = false,
+  reportScope = 'national',
+  provinceName = '',
   importantPointLines = null,
 } = {}) {
+  const entityKey = reportScope === 'provincial' ? 'Canton' : 'Provincia'
+  const entityLabel = reportScope === 'provincial' ? 'Cantón' : 'Provincia'
   const groups = indicatorGroups(items, viasCategoriaItems)
   const iconNames = [...new Set(groups.flatMap((group) => group.items.map((item) => item.icon)).filter(Boolean))]
   const [headerLogo, footer, ...iconData] = await Promise.all([
@@ -1258,14 +1273,14 @@ export async function buildEventosLluviasWord({
   const children = []
 
   children.push(new Paragraph({ children: [textRun(metadata.title, false, { size: 30, color: COLORS.orange })], alignment: AlignmentType.RIGHT, spacing: { after: 30 } }))
-  children.push(new Paragraph({ children: [textRun('INFORME DE SITUACIÓN NACIONAL', false, { size: 18 })], alignment: AlignmentType.RIGHT, spacing: { after: 20 } }))
+  children.push(new Paragraph({ children: [textRun(reportScope === 'provincial' ? `INFORME DE SITUACIÓN PROVINCIAL - ${provinceName.toUpperCase()}` : 'INFORME DE SITUACIÓN NACIONAL', false, { size: 18 })], alignment: AlignmentType.RIGHT, spacing: { after: 20 } }))
   children.push(new Paragraph({ children: [textRun(metadata.coverage, false, { size: 13 })], alignment: AlignmentType.RIGHT, spacing: { after: 160 } }))
 
   children.push(sectionTitle('1', 'Puntos importantes'))
   const exactImportantPoints = Array.isArray(importantPointLines)
     ? importantPointLines.map((line) => String(line || '').trim()).filter(Boolean)
     : []
-  if (report24h && exactImportantPoints.length) {
+  if (exactImportantPoints.length) {
     exactImportantPoints.forEach((line) => children.push(paragraphFromSegments([[line, false]], { bullet: true })))
   } else {
     const hasAffectationLevel = affectationLevel !== null && affectationLevel !== undefined && String(affectationLevel) !== ''
@@ -1274,7 +1289,7 @@ export async function buildEventosLluviasWord({
     } else {
       REQUIRED_POINTS.forEach((point) => children.push(paragraphFromSegments(point, { bullet: true })))
     }
-    importantPoints({ items, tipoLluviasItems, asistenciaItems, eventosMesItems, dpaTotals, metadata }).forEach((point) => children.push(paragraphFromSegments(point, { bullet: true })))
+    importantPoints({ items, tipoLluviasItems, asistenciaItems, eventosMesItems, dpaTotals, metadata, reportScope }).forEach((point) => children.push(paragraphFromSegments(point, { bullet: true })))
   }
 
   if (!report24h) children.push(...hydrometeorologyContent(hydrometeorology))
@@ -1326,7 +1341,7 @@ export async function buildEventosLluviasWord({
       format: (_value, row, index) => row?.__isTotal__ || row?.__isPercentage__ ? '' : index + 1,
       fill: percentageEdgeFill, color: percentageEdgeColor,
     },
-    { key: 'Provincia', label: 'Provincia', type: 'text', fill: percentageEdgeFill, color: percentageEdgeColor },
+    { key: entityKey, label: entityLabel, type: 'text', fill: percentageEdgeFill, color: percentageEdgeColor },
     ...eventTypeColumns.map((type) => ({
       ...type,
       type: 'number',
@@ -1349,8 +1364,8 @@ export async function buildEventosLluviasWord({
     const eventRows = [...tipoLluviasItems]
       .sort((a, b) => n(b?.NumeroEventos) - n(a?.NumeroEventos))
       .map((row) => ({ ...row, __total__: n(row?.NumeroEventos) }))
-    const totalRow = { __isTotal__: true, Provincia: 'Total general', __total__: totalEventCount }
-    const percentageRow = { __isPercentage__: true, Provincia: 'Porcentaje', __total__: 100 }
+    const totalRow = { __isTotal__: true, [entityKey]: 'Total general', __total__: totalEventCount }
+    const percentageRow = { __isPercentage__: true, [entityKey]: 'Porcentaje', __total__: 100 }
     eventTypeColumns.forEach((type) => {
       const eventTypeTotal = sum(tipoLluviasItems, type.key)
       totalRow[type.key] = eventTypeTotal
@@ -1393,7 +1408,8 @@ export async function buildEventosLluviasWord({
   const maxDetailEvents = Math.max(1, ...items.map((row) => n(row?.NumeroEventos)))
   const maxDetailPeople = Math.max(1, ...items.map((row) => n(row?.ImpactadasPersonas)))
   const detailColumns = [{ key: '__no__', label: 'No.', format: (_value, _row, index) => index + 1 },
-    ...DETAIL_COLUMNS.filter((column) => column.key === 'Provincia' || (has(items, column.key) && sum(items, column.key) !== 0))
+    ...DETAIL_COLUMNS.map((column) => column.key === 'Provincia' ? { ...column, key: entityKey, label: entityLabel } : column)
+      .filter((column) => column.key === entityKey || (has(items, column.key) && sum(items, column.key) !== 0))
       .map((column) => ({
         ...column,
         format: column.type === 'text' ? undefined : (value) => fmt(value, column.type === 'decimal'),
@@ -1404,12 +1420,12 @@ export async function buildEventosLluviasWord({
             : undefined,
       }))]
   if (items.length && detailColumns.length > 2) {
-    children.push(sectionTitle(report24h ? '4.2' : '4', 'Detalle de afectaciones por provincias'))
+    children.push(sectionTitle(report24h ? '4.2' : '4', `Detalle de afectaciones por ${reportScope === 'provincial' ? 'cantones' : 'provincias'}`))
     const sorted = [...items].sort((a, b) => n(b?.ImpactadasPersonas) - n(a?.ImpactadasPersonas) || n(b?.NumeroEventos) - n(a?.NumeroEventos))
     const top = sorted.slice(0, 4)
     if (top.length) children.push(paragraphFromSegments([
-      ['Las provincias con mayor impacto a la población son: ', false],
-      [top.map((row) => `${row.Provincia} con ${fmt(row.ImpactadasPersonas)} personas impactadas en ${fmt(row.NumeroEventos)} eventos`).join('; ') + '.', true],
+      [`Los ${reportScope === 'provincial' ? 'cantones' : 'territorios'} con mayor impacto a la población son: `, false],
+      [top.map((row) => `${row?.[entityKey]} con ${fmt(row.ImpactadasPersonas)} personas impactadas en ${fmt(row.NumeroEventos)} eventos`).join('; ') + '.', true],
     ]))
     sorted.push(Object.fromEntries(detailColumns.map((column, index) => [column.key, index === 1 ? 'Total general' : index > 1 ? sum(items, column.key) : ''])))
     addTable(children, dataTable(detailColumns, sorted, {
@@ -1424,12 +1440,12 @@ export async function buildEventosLluviasWord({
     children.push(sourceLine(metadata, '. Nota: Personas impactadas incluye personas afectadas y damnificadas.'))
 
     if (!report24h) {
-      children.push(subsectionTitle('Número de eventos vs Personas Impactadas por provincia', COLORS.gray))
+      children.push(subsectionTitle(`Número de eventos vs Personas Impactadas por ${reportScope === 'provincial' ? 'cantón' : 'provincia'}`, COLORS.gray))
       const provinceChartRows = [...items]
-        .map((row) => ({ label: provinceChartLabel(row?.Provincia), events: n(row?.NumeroEventos), people: n(row?.ImpactadasPersonas) }))
+        .map((row) => ({ label: reportScope === 'provincial' ? String(row?.Canton || '').trim() : provinceChartLabel(row?.Provincia), events: n(row?.NumeroEventos), people: n(row?.ImpactadasPersonas) }))
         .filter((row) => row.label && (row.events || row.people))
         .sort((a, b) => b.people - a.people || b.events - a.events)
-      const provinceChart = chartImage(provinceChartRows, 'Número de eventos vs Personas Impactadas por provincia', 'events', 'people', 'Nro. de eventos', 'Personas Impactadas')
+      const provinceChart = chartImage(provinceChartRows, `Número de eventos vs Personas Impactadas por ${reportScope === 'provincial' ? 'cantón' : 'provincia'}`, 'events', 'people', 'Nro. de eventos', 'Personas Impactadas')
       if (provinceChart) children.push(new Paragraph({
         children: [new ImageRun({ type: 'png', data: provinceChart, transformation: { width: 650, height: 325 } })],
         alignment: AlignmentType.CENTER,
@@ -1563,7 +1579,7 @@ export async function buildEventosLluviasWord({
       children.push(paragraphFromSegments([['Por eventos producidos por lluvias desde el ', false], [metadata.startLong, true], [' hasta el ', false], [`${metadata.endLong}, `, true], ['la SNGR ha entregado a la población un total de ', false], [`${fmt(sum(asistenciaItems, 'Total Bienes'))} bienes de asistencia:`, true]]))
       addGenericTable(children, asistenciaItems, ['Provincias', 'Provincia', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes'], true, {
         verticalHeaders: verticalDataHeader,
-        excludeKeys: ['ProvinciaID'],
+        excludeKeys: ['ProvinciaID', 'CantonID'],
       })
       children.push(sourceLine(metadata))
     }
@@ -1571,7 +1587,7 @@ export async function buildEventosLluviasWord({
       children.push(paragraphFromSegments([['El resto del SNDGIRD ha entregado a la población un total de ', false], [`${fmt(sum(asistenciaSNDGIRDItems, 'Total Bienes'))} bienes de asistencia:`, true]]))
       addGenericTable(children, asistenciaSNDGIRDItems, ['Provincias', 'Provincia', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes'], true, {
         verticalHeaders: verticalDataHeader,
-        excludeKeys: ['ProvinciaID'],
+        excludeKeys: ['ProvinciaID', 'CantonID'],
       })
       children.push(sourceLine(metadata))
     }
@@ -1632,7 +1648,14 @@ export async function buildEventosLluviasWord({
     const national = uniqueActiveCoeRows(nationalCoeItems, ['TipoCOE'])[0]
     const provincial = uniqueActiveCoeRows(provincialCoeItems, ['Provincia'])
     const parish = uniqueActiveCoeRows(parishCoeItems, ['Provincia', 'Canton', 'Parroquia'])
-    const municipal = buildMunicipalCoeSummary(municipalCoeItems)
+    const nationalMunicipal = buildMunicipalCoeSummary(municipalCoeItems)
+    const provincialMunicipalRow = nationalMunicipal.rows.find((row) => String(row.Provincia).localeCompare(provinceName, 'es', { sensitivity: 'base' }) === 0)
+    const municipal = reportScope === 'provincial' && provincialMunicipalRow ? {
+      rows: [provincialMunicipalRow],
+      totalCantons: provincialMunicipalRow.TotalCantones,
+      totalActive: provincialMunicipalRow.CantonesActivos,
+      globalPercentage: provincialMunicipalRow.PorcentajeActivacion,
+    } : nationalMunicipal
     children.push(subsectionTitle('Comités de Operaciones de Emergencias (COE) activados:'))
     if (national) children.push(paragraphFromSegments([[`COE Nacional activo desde el ${declarationDate(national.FechaInicial)}.`, true]], { bullet: true }))
     if (provincial.length) {
@@ -1647,7 +1670,7 @@ export async function buildEventosLluviasWord({
       }))
     }
     if (municipal.totalActive) {
-      children.push(paragraphFromSegments([[`A nivel nacional se registran ${fmt(municipal.totalActive)} COE cantonales activos de ${fmt(municipal.totalCantons)} cantones (${municipal.globalPercentage}%).`, true]], { bullet: true }))
+      children.push(paragraphFromSegments([[`${reportScope === 'provincial' ? `En la provincia de ${provinceName}` : 'A nivel nacional'} se registran ${fmt(municipal.totalActive)} COE cantonales activos de ${fmt(municipal.totalCantons)} cantones (${municipal.globalPercentage}%).`, true]], { bullet: true }))
       const municipalRows = [...municipal.rows, { Provincia: 'Total general', TotalCantones: municipal.totalCantons, CantonesActivos: municipal.totalActive, PorcentajeActivacion: municipal.globalPercentage }]
       addTable(children, dataTable([
         { key: 'Provincia', label: 'Provincia', type: 'text' },
@@ -1658,6 +1681,21 @@ export async function buildEventosLluviasWord({
         widths: [1500, 1300, 1900, 1700], tableWidth: 6400, alignment: AlignmentType.CENTER,
         totalRowIndex: municipalRows.length - 1, fontSize: 11,
       }))
+      if (reportScope === 'provincial') {
+        const cantonalDetail = uniqueActiveCoeRows(municipalCoeItems, ['Provincia', 'Canton'])
+          .sort((left, right) => String(left?.Canton || '').localeCompare(String(right?.Canton || ''), 'es'))
+        children.push(paragraphFromSegments([[`Detalle de ${fmt(cantonalDetail.length)} COE cantonales activos:`, true]], { bullet: true }))
+        addTable(children, dataTable([
+          { key: '__no__', label: 'Nro.', format: (_value, _row, index) => index + 1 },
+          { key: 'Canton', label: 'Cantón', type: 'text' },
+          { key: 'FechaInicial', label: 'Fecha de activación', format: declarationDate },
+          { key: 'FechaCierre', label: 'Fecha de cierre', format: declarationDate },
+          { key: 'Estado', label: 'Estado', type: 'text' },
+        ], cantonalDetail, {
+          widths: [500, 2100, 1500, 1400, 1100], tableWidth: 6600,
+          alignment: AlignmentType.CENTER, fontSize: 11,
+        }))
+      }
     }
     if (parish.length) {
       children.push(paragraphFromSegments([[`Se registran ${fmt(parish.length)} COE parroquiales:`, true]], { bullet: true }))
@@ -1685,8 +1723,8 @@ export async function buildEventosLluviasWord({
       line: 230,
     }))
     let activeZone = null
-    highImpactEvents.forEach((item) => {
-      const zone = String(item?.Zona ?? '').trim() || 'Sin zona'
+    sortHighImpactEventsByZone(highImpactEvents).forEach((item) => {
+      const zone = normalizeHighImpactZone(item?.Zona)
       if (zone !== activeZone) {
         children.push(highImpactZoneTitle(zone))
         activeZone = zone
@@ -1764,8 +1802,12 @@ export async function buildEventosLluviasWord({
 
   if (!report24h && items.length && has(items, 'ImpactadasPersonas')) {
     children.push(new Paragraph({ children: [new PageBreak()] }))
-    children.push(sectionTitle('9', 'Mapa de Personas Impactadas por lluvias a Nivel Nacional'))
-    const mapImage = provinceMapImage(items)
+    children.push(sectionTitle('9', reportScope === 'provincial'
+      ? `Mapa de Personas Impactadas por lluvias en la provincia de ${provinceName}`
+      : 'Mapa de Personas Impactadas por lluvias a Nivel Nacional'))
+    const mapImage = provinceMapImage(reportScope === 'provincial'
+      ? [{ Provincia: provinceName, ImpactadasPersonas: sum(items, 'ImpactadasPersonas') }]
+      : items)
     if (mapImage) children.push(new Paragraph({
       children: [new ImageRun({ type: 'png', data: mapImage, transformation: { width: 590, height: 590 } })],
       alignment: AlignmentType.CENTER,
@@ -1776,7 +1818,7 @@ export async function buildEventosLluviasWord({
   return new Document({
     creator: 'Secretaría Nacional de Gestión de Riesgos',
     title: metadata.title,
-    description: report24h ? 'Reporte de 24 horas editable' : 'Informe de Situación Nacional editable',
+    description: report24h ? 'Reporte de 24 horas editable' : `Informe de Situación ${reportScope === 'provincial' ? 'Provincial' : 'Nacional'} editable`,
     styles: {
       default: { document: { run: { font: FONT, size: 18, color: COLORS.black }, paragraph: { spacing: { after: 100, line: 250 } } } },
       paragraphStyles: [

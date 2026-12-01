@@ -51,10 +51,18 @@ h1 {
   gap: 12px;
 }
 
-.report24-settings-row {
+.report24-date-row {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.report24-controls-grid {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .water-report-heading-fields,
@@ -128,6 +136,133 @@ button {
   border-radius: 8px;
   padding: 10px;
   font-size: 14px;
+}
+
+.province-multiselect-field {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  color: #334155;
+  font-size: 14px;
+}
+
+.province-multiselect-label {
+  line-height: 20px;
+}
+
+.province-multiselect {
+  position: relative;
+}
+
+.province-multiselect summary {
+  display: flex;
+  align-items: center;
+  min-height: 42px;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.province-multiselect summary::-webkit-details-marker {
+  display: none;
+}
+
+.province-multiselect[open] summary {
+  border-color: #0f766e;
+  box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.13);
+}
+
+.province-multiselect.disabled summary {
+  cursor: not-allowed;
+  opacity: 0.65;
+  background: #f8fafc;
+}
+
+.province-multiselect-summary {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.province-multiselect-count {
+  display: inline-grid;
+  min-width: 23px;
+  height: 23px;
+  place-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: #fff;
+  background: #0f766e;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.province-multiselect-chevron {
+  color: #64748b;
+  font-size: 18px;
+  line-height: 1;
+  transition: transform 160ms ease;
+}
+
+.province-multiselect[open] .province-multiselect-chevron {
+  transform: rotate(180deg);
+}
+
+.province-multiselect-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  max-height: 310px;
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18);
+}
+
+.province-checkbox-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.province-checkbox-option:hover {
+  background: #f0fdfa;
+}
+
+.province-checkbox-option input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  accent-color: #0f766e;
+}
+
+.all-provinces-option {
+  color: #0f766e;
+  font-weight: 700;
+}
+
+.province-multiselect-divider {
+  height: 1px;
+  margin: 4px 2px;
+  background: #e2e8f0;
 }
 
 button {
@@ -496,6 +631,60 @@ button.whatsapp-message-button {
 
 .water-table-block.rising .water-table-title {
   background: #ef7024;
+}
+
+.water-table-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 5px 0;
+}
+
+button.excel-export-button {
+  grid-column: auto;
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 5px;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid #185c37;
+  border-radius: 6px;
+  background: #217346;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.22);
+  transition: background 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+button.excel-export-button::before {
+  content: 'X';
+  display: grid;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  border-radius: 3px;
+  background: #fff;
+  color: #217346;
+  font-size: 9px;
+  font-weight: 900;
+}
+
+button.excel-export-button:hover {
+  background: #185c37;
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.3);
+  transform: translateY(-1px);
+}
+
+button.excel-export-button:active {
+  transform: translateY(0);
+}
+
+button.excel-export-button:disabled {
+  background: #6b8f7b;
+  box-shadow: none;
+  transform: none;
 }
 
 .water-table-block table {
@@ -1276,6 +1465,8 @@ td.impact-maximum {
 
   .water-report-heading-fields,
   .water-report-fields,
+  .report24-date-row,
+  .report24-controls-grid,
   .sitrep-settings-row {
     grid-template-columns: 1fr;
   }

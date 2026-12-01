@@ -462,24 +462,46 @@ function calloutMetrics(doc, group) {
 }
 
 function distributeCallouts(groups) {
+  const gap = 2.5
+  const top = 18.5
+  const bottom = 194.5
   const columns = [[], []]
   const heights = [0, 0]
   const largestFirst = [...groups].sort((left, right) => right.rows.length - left.rows.length)
   largestFirst.forEach((group) => {
     const column = heights[0] <= heights[1] ? 0 : 1
     columns[column].push(group)
-    heights[column] += group.height + 2.5
+    heights[column] += group.height + gap
   })
   return columns.map((column, columnIndex) => {
     column.sort((left, right) => left.label[1] - right.label[1])
-    const total = column.reduce((sum, group) => sum + group.height, 0) + Math.max(0, column.length - 1) * 2.5
+    let rows = column.map((group) => [group])
+    let total = column.reduce((sum, group) => sum + group.height, 0) + Math.max(0, column.length - 1) * gap
+
+    // Keep every callout inside the printable area. Start by raising the
+    // complete stack; if its content is still too tall, place the final
+    // callouts side by side instead of letting them fall off-page.
+    while (total > bottom - top && rows.length > 1) {
+      const last = rows.pop()
+      rows[rows.length - 1].push(...last)
+      total = rows.reduce((sum, row) => sum + Math.max(...row.map((group) => group.height)), 0)
+        + Math.max(0, rows.length - 1) * gap
+    }
+
     const minimumY = columnIndex === 0 && total <= 105 ? 80 : 31
-    let y = Math.max(minimumY, 111 - total / 2)
-    return column.map((group) => {
-      const positioned = { ...group, y }
-      y += group.height + 2.5
-      return positioned
+    const centeredY = Math.max(minimumY, 111 - total / 2)
+    let y = Math.max(top, Math.min(centeredY, bottom - total))
+    const positioned = []
+    rows.forEach((row) => {
+      const rowHeight = Math.max(...row.map((group) => group.height))
+      let laneOffset = 0
+      row.forEach((group) => {
+        positioned.push({ ...group, y, laneOffset })
+        laneOffset += group.width + gap
+      })
+      y += rowHeight + gap
     })
+    return positioned
   })
 }
 
@@ -589,26 +611,32 @@ function renderMapPage(doc, overflowRows, risingRows, assets) {
 
   const groups = groupedCallouts(overflowRows, risingRows, lookup).map((group) => calloutMetrics(doc, group))
   const [leftGroups, rightGroups] = distributeCallouts(groups)
-  leftGroups.forEach((group) => drawCallout(doc, group, 7, map, 'left'))
-  rightGroups.forEach((group) => drawCallout(doc, group, PAGE.width - 7 - group.width, map, 'right'))
+  leftGroups.forEach((group) => drawCallout(doc, group, 7 + group.laneOffset, map, 'left'))
+  rightGroups.forEach((group) => {
+    const outerX = PAGE.width - 7 - group.width
+    const x = outerX - group.laneOffset
+    drawCallout(doc, group, x, map, 'right')
+  })
 
   drawSummaryBox(doc, 33, COLORS.red, 'Cuerpos hídricos\ndesbordados', overflowRows.length)
   drawSummaryBox(doc, 72, COLORS.orange, 'Cuerpos hídricos con\naumento de nivel', risingRows.length)
 
+  const legendWidth = 52
+  const legendX = (PAGE.width - legendWidth) / 2
   doc.setFillColor(255, 255, 255)
   doc.setDrawColor(50, 50, 50)
   doc.setLineWidth(0.25)
-  doc.rect(40, 181.5, 52, 13.5, 'FD')
+  doc.rect(legendX, 181.5, legendWidth, 13.5, 'FD')
   font(doc, 'bold', 5.7, COLORS.black)
-  doc.text('Estado de cuerpos hídricos', 42, 186)
-  doc.line(40, 187.2, 92, 187.2)
+  doc.text('Estado de cuerpos hídricos', legendX + 2, 186)
+  doc.line(legendX, 187.2, legendX + legendWidth, 187.2)
   doc.setFillColor(...COLORS.red)
-  doc.circle(43.5, 190, 1.05, 'F')
+  doc.circle(legendX + 3.5, 190, 1.05, 'F')
   font(doc, 'normal', 5.3, COLORS.black)
-  doc.text('Desbordados', 46, 191)
+  doc.text('Desbordados', legendX + 6, 191)
   doc.setFillColor(...COLORS.orange)
-  doc.circle(43.5, 193.2, 1.05, 'F')
-  doc.text('Con tendencia a aumentar de nivel', 46, 194.2)
+  doc.circle(legendX + 3.5, 193.2, 1.05, 'F')
+  doc.text('Con tendencia a aumentar de nivel', legendX + 6, 194.2)
 }
 
 function renderTableSection(doc, rows, options, decoration) {

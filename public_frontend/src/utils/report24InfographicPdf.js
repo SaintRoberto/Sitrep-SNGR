@@ -1,7 +1,7 @@
 import jsPDFPackage from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { ECUADOR_PROVINCES, normalizeProvinceName, shortProvinceLabel } from './impactMap.js'
-import { highImpactEventMetaItems, highImpactResponseActionGroups } from './highImpactEvents.js'
+import { groupHighImpactEventsByZone, highImpactEventMetaItems, highImpactResponseActionGroups } from './highImpactEvents.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
 
@@ -50,6 +50,9 @@ const DETAIL_COLUMNS = [
   ['__no__', 'No.'],
   ['Provincia', 'Provincia'],
   ['NumeroEventos', 'Nro. de eventos'],
+  ['EstimadasPersonas', 'Personas estimadas'],
+  ['EstimadasFamilias', 'Familias estimadas'],
+  ['EstimadasViviendas', 'Viviendas estimadas'],
   ['Fallecidos', 'Personas fallecidas'],
   ['Heridos', 'Personas heridas'],
   ['ImpactadasPersonas', 'Personas impactadas'],
@@ -141,6 +144,11 @@ function fmt(value, decimals = false) {
     minimumFractionDigits: decimals ? 2 : 0,
     maximumFractionDigits: decimals ? 2 : 0,
   })
+}
+
+function provinceTableLabel(value) {
+  const label = String(value ?? '').trim()
+  return normalizeProvinceName(label) === 'santo domingo de los tsachilas' ? 'Sto. Domingo' : label
 }
 
 function localDate(value, fallback = new Date()) {
@@ -303,12 +311,16 @@ function renderInstitutionalHeaderBand(doc, assets) {
   doc.addImage(assets.headerLogoWhite, 'PNG', 8, 1.4, 41, 15)
 }
 
-function renderHeader(doc, assets, meta) {
-  renderInstitutionalHeaderBand(doc, assets)
+function renderInstitutionalHeaderText(doc) {
   font(doc, 'bold', 10, COLORS.white)
   doc.text('Secretaría Nacional de Gestión de Riesgos', 201, 6.8, { align: 'right' })
   font(doc, 'medium', 7.8, [205, 225, 242])
   doc.text('Dirección de Monitoreo de Eventos Adversos', 201, 11.8, { align: 'right' })
+}
+
+function renderHeader(doc, assets, meta) {
+  renderInstitutionalHeaderBand(doc, assets)
+  renderInstitutionalHeaderText(doc)
 
   doc.setFillColor(...COLORS.paleBlue)
   doc.roundedRect(6, 19.5, 198, 15, 2, 2, 'F')
@@ -334,12 +346,9 @@ function renderHeader(doc, assets, meta) {
   doc.text(meta.titlePeriod, 105, 32.1, { align: 'center' })
 }
 
-function renderContinuationHeader(doc, assets, pageNumber) {
+function renderContinuationHeader(doc, assets) {
   renderInstitutionalHeaderBand(doc, assets)
-  font(doc, 'bold', 9.5, COLORS.white)
-  doc.text('REPORTE DE LLUVIAS - INFOGRAFÍA 24 HORAS', 201, 6.8, { align: 'right' })
-  font(doc, 'medium', 7.4, [205, 225, 242])
-  doc.text(`Dirección de Monitoreo de Eventos Adversos / Página ${pageNumber}`, 201, 11.8, { align: 'right' })
+  renderInstitutionalHeaderText(doc)
 }
 
 function eventSummary(options) {
@@ -477,13 +486,13 @@ function renderSummaryTable(doc, options, summary, meta) {
   const mapValues = eventMapValues(options.tipoLluviasItems)
   const palette = eventPalette(mapValues)
   const rows = provinceRows
-    .map((row, index) => [index + 1, row.Provincia, fmt(row.NumeroEventos), ...visibleTypes.map((type) => fmt(row?.[type.key]))])
+    .map((row, index) => [index + 1, provinceTableLabel(row.Provincia), fmt(row.NumeroEventos), ...visibleTypes.map((type) => fmt(row?.[type.key]))])
   rows.push(['', 'Total', fmt(sum(options.tipoLluviasItems, 'NumeroEventos')), ...visibleTypes.map((type) => fmt(sum(options.tipoLluviasItems, type.key)))])
-  const fixedWidth = 42
+  const fixedWidth = 36
   const typeWidth = visibleTypes.length ? (width - fixedWidth) / visibleTypes.length : 0
   const columnStyles = {
     0: { cellWidth: 7 },
-    1: { cellWidth: 24, halign: 'left' },
+    1: { cellWidth: 18, halign: 'left' },
     2: { cellWidth: 11 },
   }
   visibleTypes.forEach((_, index) => {
@@ -602,7 +611,7 @@ function renderProvinceDetail(doc, options, startY, meta) {
   doc.text(doc.splitTextToSize(detailIntro, width - 2).slice(0, 2), x + 1, y + 10)
   const rows = ranked.map((row, index) => visibleColumns.map((column) => {
     if (column.key === '__no__') return index + 1
-    if (column.key === 'Provincia') return row.Provincia
+    if (column.key === 'Provincia') return provinceTableLabel(row.Provincia)
     return fmt(row?.[column.key], column.decimal)
   }))
   rows.push(visibleColumns.map((column) => {
@@ -610,12 +619,12 @@ function renderProvinceDetail(doc, options, startY, meta) {
     if (column.key === 'Provincia') return 'Total'
     return fmt(sum(options.items, column.key), column.decimal)
   }))
-  const fixedWidth = 31
+  const fixedWidth = 19
   const numericColumns = Math.max(1, visibleColumns.length - 2)
   const numericWidth = (width - fixedWidth) / numericColumns
   const columnStyles = {
     0: { cellWidth: 7 },
-    1: { cellWidth: 24, halign: 'left' },
+    1: { cellWidth: 12, halign: 'left' },
   }
   visibleColumns.slice(2).forEach((_, index) => {
     columnStyles[index + 2] = { cellWidth: numericWidth, cellPadding: 0.18, overflow: 'linebreak' }
@@ -822,67 +831,23 @@ function highImpactBand(doc, x, y) {
   doc.text('A continuación, se detallan los eventos adversos relevantes de este periodo:', x + 10, y + 12)
 }
 
-function groupEventsByZone(events) {
-  const zones = new Map()
-  events.forEach((event) => {
-    const zone = String(event?.Zona ?? '').trim() || 'Sin zona'
-    if (!zones.has(zone)) zones.set(zone, [])
-    zones.get(zone).push(event)
-  })
-  const zoneNumber = (zone) => {
-    const match = String(zone).match(/\d+/)
-    return match ? Number(match[0]) : Number.POSITIVE_INFINITY
-  }
-  return [...zones.entries()].sort(([left], [right]) => (
-    zoneNumber(left) - zoneNumber(right)
-    || String(left).localeCompare(String(right), 'es', { numeric: true })
-  ))
-}
-
 function zoneTitle(zone) {
   return /^zona\b/i.test(zone) || /^sin zona$/i.test(zone) ? zone : `Zona ${zone}`
 }
 
-function zonePanelLayout(doc, events, width) {
-  const eventLayouts = events.map((event) => eventBlockLayout(doc, event, width))
-  const height = zonePanelHeight(eventLayouts)
-  return { eventLayouts, height }
-}
-
-function zonePanelHeight(eventLayouts) {
-  return 8.2 + eventLayouts.reduce((total, layout) => total + layout.height + 0.8, 0) + 1
-}
-
-function renderZonePanel(doc, assets, zone, events, x, y, width, layout) {
-  doc.setFillColor(...COLORS.white)
-  doc.setDrawColor(211, 224, 238)
-  doc.setLineWidth(0.18)
-  doc.roundedRect(x, y, width, layout.height, 2, 2, 'FD')
+function renderZoneHeader(doc, zone, x, y, width, continued = false) {
   doc.setFillColor(205, 225, 245)
   doc.roundedRect(x, y, width, 8, 2, 2, 'F')
   font(doc, 'bold', 9, COLORS.darkNavy)
-  doc.text(zoneTitle(zone), x + 5, y + 5.6)
-  let currentY = y + 9
-  events.forEach((event, index) => {
-    const eventLayout = layout.eventLayouts[index]
-    renderEventBlock(doc, assets, event, x + 1.5, currentY, width - 3, eventLayout)
-    currentY += eventLayout.height + 0.8
-    if (index < events.length - 1) {
-      doc.setDrawColor(226, 234, 243)
-      doc.setLineWidth(0.15)
-      doc.line(x + 4, currentY - 0.4, x + width - 4, currentY - 0.4)
-    }
-  })
+  doc.text(`${zoneTitle(zone)}${continued ? ' (continuación)' : ''}`, x + 5, y + 5.6)
 }
 
-function largestFittingChunk(eventLayouts, availableHeight, leaveAtLeast = 0) {
-  const maximum = Math.max(0, eventLayouts.length - leaveAtLeast)
-  let count = 0
-  for (let index = 1; index <= maximum; index += 1) {
-    if (zonePanelHeight(eventLayouts.slice(0, index)) > availableHeight) break
-    count = index
-  }
-  return count
+function renderEventCard(doc, assets, event, x, y, width, height, layout) {
+  doc.setFillColor(...COLORS.white)
+  doc.setDrawColor(211, 224, 238)
+  doc.setLineWidth(0.18)
+  doc.roundedRect(x, y, width, height, 2, 2, 'FD')
+  renderEventBlock(doc, assets, event, x + 1.5, y + 1, width - 3, layout)
 }
 
 function renderHighImpact(doc, assets, options, startY) {
@@ -894,10 +859,10 @@ function renderHighImpact(doc, assets, options, startY) {
   const currentPage = doc.internal.getCurrentPageInfo().pageNumber
   let y = currentPage === 1 ? Math.max(187, startY) : Math.max(25, startY)
   const events = options.highImpactEvents
-  const firstPanelHeight = events.length
-    ? zonePanelLayout(doc, [events[0]], columnWidth).height
+  const firstCardHeight = events.length
+    ? eventBlockLayout(doc, events[0], columnWidth - 3).height + 2
     : 45
-  if (y + 16 + firstPanelHeight > bottom) {
+  if (y + 16 + 8 + 1.5 + firstCardHeight > bottom) {
     doc.addPage('a4', 'portrait')
     y = 25
   }
@@ -910,72 +875,57 @@ function renderHighImpact(doc, assets, options, startY) {
     doc.text('No se registraron eventos adversos de alto impacto para el período consultado.', 105, y + 39, { align: 'center' })
     return
   }
-  let contentTop = y + 16
-  let columnY = [contentTop, contentTop]
-  let zonesPlacedOnPage = new Set()
-  const zoneQueue = groupEventsByZone(events).map(([zone, zoneEvents]) => ({
-    zone,
-    events: zoneEvents,
-    layout: zonePanelLayout(doc, zoneEvents, columnWidth),
-    offset: 0,
-  }))
+  let rowY = y + 16
+  const zones = groupHighImpactEventsByZone(events)
 
-  while (zoneQueue.length) {
-    const zonesInPass = zoneQueue.length
-
-    for (let passIndex = 0; passIndex < zonesInPass; passIndex += 1) {
-      const state = zoneQueue.shift()
-      if (zonesPlacedOnPage.has(state.zone)) {
-        zoneQueue.push(state)
-        continue
-      }
-
-      const remainingEvents = state.events.slice(state.offset)
-      const remainingLayouts = state.layout.eventLayouts.slice(state.offset)
-      const columns = columnY[0] <= columnY[1] ? [0, 1] : [1, 0]
-      let selectedColumn = -1
-      let take = 0
-
-      for (const column of columns) {
-        const available = bottom - columnY[column]
-        const fitting = largestFittingChunk(remainingLayouts, available)
-        if (fitting) {
-          selectedColumn = column
-          take = fitting
-          break
-        }
-      }
-
-      if (selectedColumn < 0 && columnY.every((value) => Math.abs(value - contentTop) < 0.5)) {
-        selectedColumn = 0
-        take = 1
-      }
-
-      if (selectedColumn < 0) {
-        zoneQueue.push(state)
-        continue
-      }
-
-      const chunkEvents = remainingEvents.slice(0, take)
-      const chunkLayouts = remainingLayouts.slice(0, take)
-      const chunkLayout = { eventLayouts: chunkLayouts, height: zonePanelHeight(chunkLayouts) }
-      const columnX = x + selectedColumn * (columnWidth + gap)
-      renderZonePanel(doc, assets, state.zone, chunkEvents, columnX, columnY[selectedColumn], columnWidth, chunkLayout)
-      columnY[selectedColumn] += chunkLayout.height + 2
-      state.offset += take
-      zonesPlacedOnPage.add(state.zone)
-
-      if (state.offset < state.events.length) zoneQueue.push(state)
-    }
-
-    if (zoneQueue.length) {
-      doc.addPage('a4', 'portrait')
-      y = 25
-      contentTop = y
-      columnY = [contentTop, contentTop]
-      zonesPlacedOnPage = new Set()
-    }
+  const startNewPage = () => {
+    doc.addPage('a4', 'portrait')
+    rowY = 25
   }
+
+  zones.forEach(([zone, zoneEvents]) => {
+    const layouts = zoneEvents.map((event) => eventBlockLayout(doc, event, columnWidth - 3))
+    let offset = 0
+    let continued = false
+
+    while (offset < zoneEvents.length) {
+      const rowLayouts = layouts.slice(offset, offset + 2)
+      const rowHeight = Math.max(...rowLayouts.map((layout) => layout.height)) + 2
+      const headerHeight = 9.5
+
+      if (offset === 0 || continued) {
+        if (rowY + headerHeight + rowHeight > bottom) startNewPage()
+        renderZoneHeader(doc, zone, x, rowY, width, continued)
+        rowY += headerHeight
+        continued = false
+      } else if (rowY + rowHeight > bottom) {
+        startNewPage()
+        renderZoneHeader(doc, zone, x, rowY, width, true)
+        rowY += headerHeight
+      }
+
+      rowLayouts.forEach((layout, column) => {
+        renderEventCard(
+          doc,
+          assets,
+          zoneEvents[offset + column],
+          x + column * (columnWidth + gap),
+          rowY,
+          columnWidth,
+          rowHeight,
+          layout
+        )
+      })
+      rowY += rowHeight + 2
+      offset += rowLayouts.length
+
+      if (offset < zoneEvents.length && rowY >= bottom) {
+        startNewPage()
+        continued = true
+      }
+    }
+    rowY += 1
+  })
 }
 
 function renderFooter(doc, assets) {
@@ -989,7 +939,7 @@ function decoratePages(doc, assets, meta) {
   for (let page = 1; page <= pages; page += 1) {
     doc.setPage(page)
     if (page === 1) renderHeader(doc, assets, meta)
-    else renderContinuationHeader(doc, assets, page)
+    else renderContinuationHeader(doc, assets)
     renderFooter(doc, assets)
   }
 }
