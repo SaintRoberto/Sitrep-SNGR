@@ -12,8 +12,11 @@ _ENV_PATH = Path(__file__).resolve().parent / '.env'
 load_dotenv(dotenv_path=_ENV_PATH, override=True)
 
 from core.config import Config
-from core.extensions import init_db
+from core.extensions import init_auth_db, init_db
+from core.routes.auth import auth_bp
+from core.routes.google_drive import google_drive_bp
 from core.routes.public import public_bp
+from core.services.user_service import get_user_auth_state, initialize_auth_database
 from core.utils.auth import decode_token
 
 swagger_template = {
@@ -35,6 +38,8 @@ swagger_template = {
 
 WHITELIST_PATHS = [
     "/api/public",
+    "/api/auth/login",
+    "/api/google-drive/oauth/callback",
 ]
 
 _rate_limit_store = defaultdict(deque)
@@ -52,6 +57,7 @@ def create_app() -> Flask:
     app = Flask(__name__)
     app.config.from_object(Config)
     init_db(app.config)
+    init_auth_db(app.config)
 
     CORS(
         app,
@@ -62,11 +68,17 @@ def create_app() -> Flask:
     )
 
     app.register_blueprint(public_bp)
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(google_drive_bp)
     register_error_handlers(app)
     register_public_rate_limit(app)
     register_auth_hook(app)
 
     Swagger(app, template=swagger_template)
+    try:
+        initialize_auth_database(app.config)
+    except Exception as error:
+        app.logger.warning("Authentication database initialization skipped: %s", error)
     return app
 
 
@@ -78,6 +90,15 @@ def register_public_rate_limit(app: Flask) -> None:
 
         path = request.path
         if not path.startswith("/api/public"):
+            return None
+
+        authorization = request.headers.get("Authorization", "")
+        authorization_parts = authorization.split()
+        if (
+            len(authorization_parts) == 2
+            and authorization_parts[0].lower() == "bearer"
+            and decode_token(authorization_parts[1])
+        ):
             return None
 
         if not app.config.get("PUBLIC_RATE_LIMIT_ENABLED", True):
@@ -141,7 +162,13 @@ def register_auth_hook(app: Flask) -> None:
         if not decoded:
             return jsonify({"error": "Invalid or expired token"}), 401
 
-        g.user = decoded
+        user_state = get_user_auth_state(decoded.get("sub"))
+        if not user_state or not user_state["activo"]:
+            return jsonify({"error": "Usuario inactivo o inexistente"}), 401
+        if int(decoded.get("token_version", -1)) != int(user_state["token_version"]):
+            return jsonify({"error": "La sesión ha sido revocada"}), 401
+
+        g.user = {**decoded, **dict(user_state)}
 
 
 def register_error_handlers(app: Flask) -> None:

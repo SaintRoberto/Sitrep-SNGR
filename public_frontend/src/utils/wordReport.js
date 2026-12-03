@@ -41,6 +41,7 @@ import {
   projectedCantonPolygons,
   provinceCantons,
 } from './cantonImpactMap.js'
+import { aggregateRoadCategories } from './roadCategorySummary.js'
 
 const COLORS = {
   navy: '1F3C69',
@@ -720,8 +721,12 @@ function indicatorGroups(items, viasItems) {
     if (has(items, item.key) && value !== 0) grouped.get(item.group).push({ ...item, value })
   })
   const infrastructure = grouped.get('Afectación a servicios básicos esenciales e infraestructura')
-  viasItems.map((row) => ({ label: String(row?.['Categoria de Vía'] || row?.Categoria || row?.categoria || '').trim(), value: n(row?.Kilometros || row?.kilometros) }))
-    .filter((row) => row.label && row.value !== 0).reverse().forEach((row) => infrastructure.unshift({ ...row, icon: 'metros vias afectados.png', decimal: true }))
+  const roadCategories = aggregateRoadCategories(viasItems).map((row) => ({
+    ...row,
+    icon: 'metros vias afectados.png',
+    decimal: true,
+  }))
+  infrastructure.unshift(...roadCategories)
   return GROUPS.map((name) => ({ name, items: grouped.get(name) })).filter((group) => group.items.length)
 }
 
@@ -985,11 +990,13 @@ function cantonMapImage(items, provinceName) {
   context.fillStyle = '#FFFFFF'
   context.fillRect(0, 0, canvas.width, canvas.height)
   context.lineJoin = 'round'
+  context.lineCap = 'round'
   cantons.forEach((canton) => {
     const value = cantonImpactValue(summary, canton.name)
-    context.fillStyle = impactColor(value, summary.maximum, value !== undefined).hex
-    context.strokeStyle = '#5F6B7A'
-    context.lineWidth = 1.5
+    const fill = impactColor(value, summary.maximum, value !== undefined).hex
+    context.fillStyle = fill
+    context.strokeStyle = fill
+    context.lineWidth = 5
     projectedCantonPolygons(canton, project).forEach((polygon) => {
       context.beginPath()
       polygon.forEach((ring) => ring.forEach(([x, y], index) => {
@@ -1000,6 +1007,16 @@ function cantonMapImage(items, provinceName) {
       context.stroke()
     })
   })
+  context.strokeStyle = '#526174'
+  context.lineWidth = 1.35
+  cantons.forEach((canton) => projectedCantonPolygons(canton, project).forEach((polygon) => {
+    context.beginPath()
+    polygon.forEach((ring) => ring.forEach(([x, y], index) => {
+      if (index === 0) context.moveTo(x, y)
+      else context.lineTo(x, y)
+    }))
+    context.stroke()
+  }))
   context.fillStyle = '#263242'
   context.textAlign = 'center'
   context.font = 'bold 10px Arial Narrow, Arial, sans-serif'
@@ -1192,30 +1209,34 @@ function hydrometeorologyContent(data) {
   const title = sectionTitle('2', 'Situación Hidrometeorológica actual')
 
   if (data.type === 'forecast') {
-    const regionOrder = ['LITORAL', 'INTERANDINA', 'AMAZÓNICA', 'INSULAR']
+    const regionOrder = ['COSTA Y GALÁPAGOS', 'SIERRA', 'AMAZONÍA', 'LITORAL', 'INTERANDINA', 'AMAZÓNICA', 'INSULAR']
     const maps = regionOrder.map((region) => (data.maps || []).find((map) => (
       String(map.region || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
       === region.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     ))).filter(Boolean)
-    if (!maps.length) return [title, paragraphFromSegments([[data.text, false]])]
+    const visuals = [
+      ...maps.map((map) => ({ label: map.region, image: map.image, aspectRatio: map.aspectRatio })),
+      ...(data.legendImage ? [{ label: 'ESCALA DE LLUVIAS', image: data.legendImage, aspectRatio: data.legendAspectRatio }] : []),
+    ]
+    if (!visuals.length) return [title, paragraphFromSegments([[data.text, false]])]
 
-    const cellWidth = Math.floor(CONTENT_WIDTH_DXA / maps.length)
-    const remainder = CONTENT_WIDTH_DXA - cellWidth * maps.length
+    const cellWidth = Math.floor(CONTENT_WIDTH_DXA / visuals.length)
+    const remainder = CONTENT_WIDTH_DXA - cellWidth * visuals.length
     const mapRow = new TableRow({
       cantSplit: true,
-      children: maps.map((map, index) => {
-        const width = cellWidth + (index === maps.length - 1 ? remainder : 0)
-        const size = fittedImageSize(map.aspectRatio, 150, 245)
+      children: visuals.map((visual, index) => {
+        const width = cellWidth + (index === visuals.length - 1 ? remainder : 0)
+        const size = fittedImageSize(visual.aspectRatio, 150, 245)
         return new TableCell({
           children: [
             new Paragraph({
-              children: [textRun(map.region, true, { size: 16, color: COLORS.navy })],
+              children: [textRun(visual.label, true, { size: 16, color: COLORS.navy })],
               alignment: AlignmentType.CENTER,
               spacing: { before: 0, after: 45 },
               keepNext: true,
             }),
             new Paragraph({
-              children: [new ImageRun({ type: 'png', data: map.image, transformation: size })],
+              children: [new ImageRun({ type: 'png', data: visual.image, transformation: size })],
               alignment: AlignmentType.CENTER,
               spacing: { before: 0, after: 0 },
             }),
@@ -1230,7 +1251,7 @@ function hydrometeorologyContent(data) {
     const mapGrid = new Table({
       rows: [mapRow],
       width: { size: CONTENT_WIDTH_DXA, type: WidthType.DXA },
-      columnWidths: maps.map((_map, index) => cellWidth + (index === maps.length - 1 ? remainder : 0)),
+      columnWidths: visuals.map((_visual, index) => cellWidth + (index === visuals.length - 1 ? remainder : 0)),
       layout: TableLayoutType.FIXED,
       alignment: AlignmentType.CENTER,
       borders: BORDERLESS,

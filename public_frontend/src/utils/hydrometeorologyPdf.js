@@ -3,9 +3,10 @@ import PdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker'
 
 // Vite crea y publica un Worker real para evitar el fallback "fake worker",
 // cuya importación dinámica falla en desarrollo y en servidores con MIME estricto.
-pdfjs.GlobalWorkerOptions.workerPort = new PdfWorker()
+if (!pdfjs.GlobalWorkerOptions.workerPort) pdfjs.GlobalWorkerOptions.workerPort = new PdfWorker()
 
 const REGIONS = ['LITORAL', 'INTERANDINA', 'AMAZÓNICA', 'INSULAR']
+const GRAPHIC_FORECAST_REGIONS = ['COSTA Y GALÁPAGOS', 'SIERRA', 'AMAZONÍA']
 const MAX_FILE_SIZE = 30 * 1024 * 1024
 
 function normalizeText(value) {
@@ -302,11 +303,13 @@ function parsePdfDate(value) {
 
 function forecastDate(metadata, filename) {
   const info = metadata?.info || {}
-  let date = parsePdfDate(info.ModDate || info.CreationDate)
-  if (!date) {
-    const match = filename.match(/(\d{1,2})[-_.](\d{1,2})[-_.](\d{4})/)
-    if (match) date = new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1]))
-  }
+  const separatedDate = filename.match(/(\d{1,2})[-_.](\d{1,2})[-_.](\d{4})/)
+  const compactDate = filename.match(/(?:^|\D)(\d{2})(\d{2})(\d{4})(?:\D|$)/)
+  let date = separatedDate
+    ? new Date(Number(separatedDate[3]), Number(separatedDate[2]) - 1, Number(separatedDate[1]))
+    : compactDate
+      ? new Date(Number(compactDate[3]), Number(compactDate[2]) - 1, Number(compactDate[1]))
+      : parsePdfDate(info.ModDate || info.CreationDate)
   if (!date || Number.isNaN(date.getTime())) return 'Fecha no indicada'
   const label = new Intl.DateTimeFormat('es-EC', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' }).format(date)
   return label.charAt(0).toUpperCase() + label.slice(1)
@@ -372,25 +375,39 @@ async function processGraphicWarning(pdf, metadata, filename) {
 }
 
 async function processForecast(pdf, metadata, filename) {
-  if (pdf.numPages < 4) throw new Error('El pronóstico por localidades debe contener las cuatro regiones.')
+  if (pdf.numPages < 3) throw new Error('El pronóstico gráfico debe contener al menos tres regiones.')
+  const isNightGraphic = pdf.numPages === 3
+  const regions = isNightGraphic ? GRAPHIC_FORECAST_REGIONS : REGIONS
   const maps = []
-  for (let index = 0; index < 4; index += 1) {
+  let legend = null
+  for (let index = 0; index < regions.length; index += 1) {
     const page = await pdf.getPage(index + 1)
     const pageData = await readPage(page, 1.5)
-    const crop = canvasToData(pageData.canvas, findMapBox(pageData.canvas))
+    // El pronóstico nocturno es una pieza gráfica sin capa de texto. Cada
+    // página contiene dos tarjetas y el SitRep solo reutiliza la izquierda:
+    // el mapa regional. La escala se extrae una sola vez de la primera página.
+    const crop = isNightGraphic
+      ? relativeCrop(pageData.canvas, { left: 0.045, top: 0.268, right: 0.397, bottom: 0.568 })
+      : canvasToData(pageData.canvas, findMapBox(pageData.canvas))
+    if (isNightGraphic && index === 0) {
+      legend = relativeCrop(pageData.canvas, { left: 0.040, top: 0.580, right: 0.405, bottom: 0.795 })
+    }
     maps.push({
-      region: REGIONS[index],
+      region: regions[index],
       image: crop.image,
       aspectRatio: crop.aspectRatio,
-      condition: classifyMap(crop.canvas),
+      condition: isNightGraphic ? 'lluvias de intensidad variable' : classifyMap(crop.canvas),
     })
   }
   const date = forecastDate(metadata, filename)
   return {
     type: 'forecast',
-    label: 'Pronóstico por localidades',
+    format: isNightGraphic ? 'night-rain-graphic' : 'localities',
+    label: isNightGraphic ? 'Pronóstico de lluvias' : 'Pronóstico por localidades',
     date,
     maps,
+    legendImage: legend?.image || null,
+    legendAspectRatio: legend?.aspectRatio || null,
     text: nationalSummary(date, maps),
   }
 }
@@ -417,7 +434,9 @@ export async function processHydrometeorologyPdf(file) {
     if (firstText.length < 80 && /advertencia/i.test(documentIdentity)) {
       return { ...(await processGraphicWarning(pdf, metadata, file.name)), filename: file.name }
     }
-    if (/PRON[ÓO]STICO\s+POR\s+LOCALIDADES/i.test(firstText) || (pdf.numPages >= 4 && firstText.length < 80)) {
+    if (/PRON[ÓO]STICO\s+POR\s+LOCALIDADES/i.test(firstText)
+      || (pdf.numPages >= 4 && firstText.length < 80)
+      || (pdf.numPages === 3 && firstText.length < 80 && /pron[oó]stico|lluvia|noche|madrugada/i.test(documentIdentity))) {
       return { ...(await processForecast(pdf, metadata, file.name)), filename: file.name }
     }
     throw new Error('El PDF no corresponde a una advertencia ni a un pronóstico por localidades del INAMHI.')

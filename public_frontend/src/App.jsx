@@ -11,6 +11,8 @@ import { exportProvincialInfographicWord } from './utils/provincialInfographicWo
 import { exportReport24InfographicPdf } from './utils/report24InfographicPdf.js'
 import { exportWaterBodiesPdf } from './utils/waterBodiesPdf.js'
 import { processHydrometeorologyPdf } from './utils/hydrometeorologyPdf.js'
+import { compareSitrepTables, extractSitrepPdf } from './utils/sitrepComparison.js'
+import { aggregateRoadCategories } from './utils/roadCategorySummary.js'
 import { buildMunicipalCoeSummary, coeActivationClass, uniqueActiveCoeRows } from './utils/coeConfig.js'
 import { groupHighImpactEventsByZone, highImpactEventMetaText, highImpactResponseActionGroups } from './utils/highImpactEvents.js'
 import {
@@ -19,6 +21,7 @@ import {
   impactCellClass,
   impactColor,
   impactLegend,
+  impactLevelNumber,
   normalizeProvinceName,
   provinceImpactValue,
   provinceChartLabel,
@@ -230,6 +233,79 @@ const TIPO_LLUVIAS_COLS = [
   ['Torbellino', 'Torbellino'],
   ['Colapso_Infraestructura', 'Colapso Infraestructura'],
 ]
+
+function comparisonColumn(key, label, aliases = [], type = 'number') {
+  return { key, label, aliases: [label, ...aliases], type }
+}
+
+function comparisonRows(rows, rowKey) {
+  const counters = new Map()
+  return rows.filter((row) => !row?.__isTotal__).map((row) => {
+    const label = String(row?.[rowKey] || '').trim()
+    const normalized = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    const ordinal = (counters.get(normalized) || 0) + 1
+    counters.set(normalized, ordinal)
+    return { ...row, __rowPresent: 1, __comparisonKey: `${normalized}#${ordinal}` }
+  })
+}
+
+function comparisonNumericColumns(columns, rows) {
+  return columns.filter(([key, label]) => {
+    if (key === '__no__' || key === 'Provincias' || /id$/i.test(key)) return false
+    const values = rows.map((row) => row?.[key]).filter((value) => value !== '' && value !== null && value !== undefined)
+    if (values.length && values.every((value) => Number.isFinite(Number(String(value).replace(',', '.'))))) return true
+    return /(personas|familias|bienes|eventos|afectad|damnificad|fallecid|herid|destruid|evacuad|kil[oó]metros|metros|hect[aá]reas|animales|total|cantidad|fecha|apertura|cierre)/i.test(label)
+  }).map(([key, label]) => comparisonColumn(
+    key,
+    label,
+    key === 'NumeroEventos' ? ['Nro. de eventos', 'Número de eventos'] : [],
+    /(fecha|apertura|cierre)/i.test(`${key} ${label}`) ? 'date' : 'number',
+  ))
+}
+
+// Tabla de fallecidos: cada fila es un evento. Se compara por registro
+// (provincia/cantón/parroquia/fecha) y no por la posición de la fila.
+function fallecidosComparisonTable(columns, rows) {
+  const findColumn = (test) => columns.find(([key, label]) => key !== '__no__' && !/id$/i.test(key) && test(`${key} ${label}`))
+  const provincia = findColumn((text) => /^provincia\b/i.test(text))
+  const canton = findColumn((text) => /^cant[oó]n\b/i.test(text))
+  const parroquia = findColumn((text) => /^parroquia\b/i.test(text))
+  const fecha = findColumn((text) => /fecha/i.test(text))
+  const evento = findColumn((text) => /evento/i.test(text) && !/fecha|descrip/i.test(text))
+  const fallecidos = findColumn((text) => /fallecid|n[uú]mero|cantidad/i.test(text) && !/fecha/i.test(text))
+  const compareColumn = (column, field, type) => (column
+    ? { key: column[0], label: column[1], aliases: [column[1]], type, field }
+    : null)
+  return {
+    id: 'personas-fallecidas',
+    number: '4.5',
+    title: 'Personas Fallecidas',
+    mode: 'records',
+    sectionAliases: ['los eventos por lluvias han dejado', '4.5 Personas Fallecidas', 'personas fallecidas:'],
+    rowKey: provincia?.[0] || 'Provincia',
+    rowLabels: [],
+    recordFields: {
+      provincia: provincia?.[0],
+      canton: canton?.[0],
+      parroquia: parroquia?.[0],
+      fecha: fecha?.[0],
+      evento: evento?.[0],
+      fallecidos: fallecidos?.[0],
+    },
+    displayColumns: columns.map(([key, label]) => ({ key, label })),
+    columns: [
+      compareColumn(fecha, 'fecha', 'date'),
+      compareColumn(evento, 'evento', 'text'),
+      compareColumn(fallecidos, 'fallecidos', 'number'),
+      { ...comparisonColumn('__rowPresent', 'Registro'), field: '__rowPresent' },
+    ].filter(Boolean),
+    rows: comparisonRows(rows, provincia?.[0] || 'Provincia'),
+  }
+}
+
+function formatComparisonValue(value, numeric = true) {
+  return numeric ? formatInt(value) : String(value || 'Sin dato')
+}
 
 const EVENT_TYPES = [
   ['Inundacion', 'inundaciones'],
@@ -617,14 +693,6 @@ function buildSection4(columns, rows) {
       : 'No hay datos suficientes para generar el resumen de afectaciones.'
 
   return { cards: normalizedCards, paragraph }
-}
-
-function normalizeCategoriaVia(value) {
-  const text = String(value || '').trim().toLowerCase()
-  if (text.includes('primer')) return 'Primer orden'
-  if (text.includes('segundo')) return 'Segundo orden'
-  if (text.includes('tercer')) return 'Tercer orden'
-  return String(value || '').trim() || 'Sin categoria'
 }
 
 function buildDetalleAnalisis(rows, entityKey = 'Provincia') {
@@ -1214,9 +1282,11 @@ function App() {
   const [tipo, setTipo] = useState('lluvias')
   const [selectedProvinces, setSelectedProvinces] = useState([])
   const [reportOutputType, setReportOutputType] = useState('sitrep')
+  const [comparisonScope, setComparisonScope] = useState('national')
   const isReport24h = reportOutputType === 'report-24h'
-  const isProvincialSitrep = reportOutputType === 'sitrep-provincial'
-  const isSitrep = reportOutputType === 'sitrep' || isProvincialSitrep
+  const isComparison = reportOutputType === 'sitrep-comparison'
+  const isProvincialSitrep = reportOutputType === 'sitrep-provincial' || (isComparison && comparisonScope === 'provincial')
+  const isSitrep = reportOutputType === 'sitrep' || reportOutputType === 'sitrep-provincial'
   const [thematicReportType, setThematicReportType] = useState('water-bodies')
   const [sitrepNumber, setSitrepNumber] = useState('')
   const [highImpactEventCount, setHighImpactEventCount] = useState('')
@@ -1224,7 +1294,6 @@ function App() {
   const [waterReportAuthor, setWaterReportAuthor] = useState('')
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false)
   const [whatsAppCopyStatus, setWhatsAppCopyStatus] = useState('')
-  const [affectationLevel, setAffectationLevel] = useState('')
   const [analystName, setAnalystName] = useState('')
   const [analystEmail, setAnalystEmail] = useState('')
   const [desde, setDesde] = useState(() => `${new Date().getFullYear()}-01-01T00:00`)
@@ -1258,6 +1327,11 @@ function App() {
   const [hydrometeorologyFile, setHydrometeorologyFile] = useState('')
   const [hydrometeorologyLoading, setHydrometeorologyLoading] = useState(false)
   const hydrometeorologyRequest = useRef(0)
+  const [comparisonPdf, setComparisonPdf] = useState(null)
+  const [comparisonFileName, setComparisonFileName] = useState('')
+  const [comparisonPdfLoading, setComparisonPdfLoading] = useState(false)
+  const [comparisonPdfError, setComparisonPdfError] = useState('')
+  const comparisonRequest = useRef(0)
 
   const buildApiUrl = useCallback((endpointPath, desdeOverride = null) => {
     const base = `${API_BASE_URL}${endpointPath}`
@@ -1357,12 +1431,6 @@ function App() {
     if (desde > hasta) throw new Error('La fecha Desde no puede ser posterior a la fecha Hasta.')
   }
 
-  const validateAffectationLevel = () => {
-    if (!/^[1-5]$/.test(affectationLevel.trim())) {
-      throw new Error('Ingresa un nivel de afectación numérico entre 1 y 5.')
-    }
-  }
-
   const validateHighImpactEventCount = () => {
     const count = highImpactEventCount.trim()
     if (count && (!/^\d+$/.test(count) || Number(count) < 1)) {
@@ -1395,6 +1463,30 @@ function App() {
       }
     } finally {
       if (hydrometeorologyRequest.current === requestId) setHydrometeorologyLoading(false)
+    }
+  }
+
+  const onComparisonPdfFile = async (event) => {
+    const input = event.currentTarget
+    const file = input.files?.[0] || null
+    const requestId = comparisonRequest.current + 1
+    comparisonRequest.current = requestId
+    setComparisonPdf(null)
+    setComparisonFileName(file?.name || '')
+    setComparisonPdfError('')
+    if (!file) return
+    setComparisonPdfLoading(true)
+    try {
+      const result = await extractSitrepPdf(file)
+      if (comparisonRequest.current === requestId) setComparisonPdf(result)
+    } catch (err) {
+      if (comparisonRequest.current === requestId) {
+        setComparisonFileName('')
+        setComparisonPdfError(err.message)
+        input.value = ''
+      }
+    } finally {
+      if (comparisonRequest.current === requestId) setComparisonPdfLoading(false)
     }
   }
 
@@ -1487,20 +1579,8 @@ function App() {
   )
   const section4 = useMemo(() => buildSection4(currentDetailCols, detailRows), [currentDetailCols, detailRows])
   const section41ViasCategoria = useMemo(() => {
-    const rows = viasCategoriaItems.map((row) => {
-      const categoria = normalizeCategoriaVia(row?.['Categoria de Vía'] || row?.Categoria || row?.categoria)
-      const kilometros = n(row?.Kilometros || row?.kilometros)
-      return { categoria, kilometros }
-    })
-
-    const byCategoria = new Map()
-    rows.forEach((row) => {
-      byCategoria.set(row.categoria, (byCategoria.get(row.categoria) || 0) + row.kilometros)
-    })
-
-    const ordered = ['Primer orden', 'Segundo orden', 'Tercer orden']
-      .map((categoria) => ({ categoria, kilometros: byCategoria.get(categoria) || 0 }))
-      .filter((row) => row.kilometros > 0)
+    const ordered = aggregateRoadCategories(viasCategoriaItems)
+      .map((row) => ({ categoria: row.label, kilometros: row.value }))
 
     const total = ordered.reduce((acc, row) => acc + row.kilometros, 0)
     return { rows: ordered, total }
@@ -1794,6 +1874,103 @@ function App() {
     [section6SNDGIRDRows]
   )
   const shouldShowSection6SNDGIRD = useMemo(() => section6SNDGIRDRows.length > 0 && section6SNDGIRDTotalGeneral > 0, [section6SNDGIRDRows.length, section6SNDGIRDTotalGeneral])
+  const comparisonTables = useMemo(() => {
+    const geographicLabels = isProvincialSitrep && selectedProvinceName
+      ? provinceCantons(selectedProvinceName).map((canton) => canton.name)
+      : ECUADOR_PROVINCES.map((province) => province.name)
+    const summaryRows = DETAIL_COLS
+      .filter(([key]) => !['__no__', 'Provincia', 'NumeroEventos'].includes(key))
+      .map(([key, label]) => ({
+        label,
+        value: items.reduce((total, row) => total + n(row?.[key]), 0),
+        __aliases: [label],
+      }))
+    const normalizedLocations = new Set(geographicLabels.map((label) => String(label)
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()))
+    const assistanceLocation = (row) => {
+      const candidates = isProvincialSitrep
+        ? [row?.Canton]
+        : [row?.Provincias, row?.Provincia]
+      const matched = candidates.find((value) => normalizedLocations.has(String(value || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()))
+      return String(matched || candidates.find((value) => String(value || '').trim()) || '').trim()
+    }
+    const sngrComparisonRows = section6Rows.map((row) => ({
+      ...row,
+      __comparisonLocation: assistanceLocation(row),
+    }))
+    const sndgirdComparisonRows = section6SNDGIRDRows.map((row) => ({
+      ...row,
+      __comparisonLocation: assistanceLocation(row),
+    }))
+    const makeTable = ({ id, number, title, aliases, columns, rows, rowKey = reportEntityKey, mode, headerOccurrence, sectionPageOccurrence, anchorToken, anchorOccurrence }) => ({
+      id,
+      number,
+      title,
+      mode,
+      headerOccurrence,
+      sectionPageOccurrence,
+      anchorToken,
+      anchorOccurrence,
+      sectionAliases: aliases,
+      rowKey,
+      rowLabels: geographicLabels,
+      displayColumns: columns.map(([key, label]) => ({ key, label })),
+      columns: [...comparisonNumericColumns(columns, rows), comparisonColumn('__rowPresent', 'Registro')],
+      rows: comparisonRows(rows, rowKey),
+    })
+    return [
+      makeTable({
+        id: 'eventos-adversos-resumen', number: '3', title: 'Eventos Adversos y Afectaciones - Resumen',
+        aliases: ['Eventos Adversos y Afectaciones - Resumen'], columns: section3Cols, rows: section3BaseRows,
+      }),
+      {
+        id: 'resumen-afectaciones',
+        number: '4.1',
+        title: 'Eventos Peligrosos y Afectaciones - Resumen',
+        mode: 'summary',
+        sectionAliases: ['Por los eventos detallados en la tabla'],
+        rowKey: 'label',
+        rowLabels: summaryRows.map((row) => row.label),
+        displayColumns: [{ key: 'label', label: 'Indicador' }, { key: 'value', label: 'Valor actual' }],
+        columns: [comparisonColumn('value', 'Valor')],
+        rows: comparisonRows(summaryRows, 'label'),
+      },
+      makeTable({
+        id: 'detalle-afectaciones', number: '4.2', title: `Detalle de afectaciones por ${reportEntityLabel}`,
+        aliases: ['Detalle de afectaciones por'], columns: currentDetailCols, rows: detailRows, mode: 'positioned',
+      }),
+      fallecidosComparisonTable(sectionFallecidosOrderedCols, sectionFallecidosRows),
+      makeTable({
+        id: 'asistencia-sngr', number: '6.1', title: 'Asistencia Humanitaria SNGR',
+        aliases: ['la SNGR ha entregado a la población un total de'], columns: section6ColsFiltered, rows: sngrComparisonRows,
+        rowKey: '__comparisonLocation',
+        mode: 'positioned', sectionPageOccurrence: 'last',
+        anchorToken: 'SNGR', anchorOccurrence: 'first',
+      }),
+      makeTable({
+        id: 'asistencia-sndgird', number: '6.2', title: 'Asistencia Humanitaria SNDGIRD',
+        aliases: ['El resto del SNDGIRD ha entregado a la población un total de'], columns: section6SNDGIRDColsFiltered, rows: sndgirdComparisonRows,
+        rowKey: '__comparisonLocation',
+        mode: 'positioned', headerOccurrence: 'last', sectionPageOccurrence: 'last',
+        anchorToken: 'SNDGIRD', anchorOccurrence: 'last',
+      }),
+    ]
+  }, [
+    currentDetailCols, detailRows, isProvincialSitrep, items, reportEntityKey, reportEntityLabel,
+    section3BaseRows, section3Cols, section6ColsFiltered, section6Rows,
+    section6SNDGIRDColsFiltered, section6SNDGIRDRows, sectionFallecidosOrderedCols,
+    sectionFallecidosRows, selectedProvinceName,
+  ])
+  const comparisonResult = useMemo(
+    () => (isComparison && comparisonPdf && responseData !== null
+      ? compareSitrepTables(comparisonPdf, comparisonTables)
+      : null),
+    [comparisonPdf, comparisonTables, isComparison, responseData]
+  )
+  const comparisonCellMap = useMemo(() => new Map(
+    (comparisonResult?.rows || []).map((row) => [`${row.tableId}|${row.rowKeyId}|${row.field}`, row])
+  ), [comparisonResult])
   const cuerposHidricosDesbordadosRows = useMemo(
     () => cuerposHidricosDesbordadosItems.map((row, index) => ({
       __no__: index + 1,
@@ -2186,7 +2363,6 @@ function App() {
       if (isProvincialSitrep && selectedProvinces.length !== 1) {
         throw new Error('Selecciona una provincia para generar el SITREP provincial.')
       }
-      if (!isReport24h) validateAffectationLevel()
       validateHighImpactEventCount()
       if (!isReport24h) validateAnalystName()
 
@@ -2329,6 +2505,9 @@ function App() {
           hasta
         )
         : null
+      const calculatedAffectationLevel = impactLevelNumber(
+        reportMainItems.reduce((total, row) => total + n(row?.ImpactadasPersonas), 0)
+      )
       const reportOptions = {
         items: reportMainItems,
         tipoLluviasItems: reportTipoItems,
@@ -2361,7 +2540,7 @@ function App() {
         dpaTotals: reportDpaTotals,
         provinciaId: isReport24h ? null : selectedProvinces.join('-') || null,
         sitrepNumber: isReport24h ? null : sitrepNumber.trim() || null,
-        affectationLevel: isReport24h ? null : affectationLevel.trim(),
+        affectationLevel: isReport24h ? null : calculatedAffectationLevel,
         personasFallecidasItems: filteredItems(dataPersonasFallecidas),
         startDate: desde,
         endDate: hasta,
@@ -2502,12 +2681,12 @@ function App() {
                 />
                 <span>SITREP nacional</span>
               </label>
-              <label className={isProvincialSitrep ? 'report-type-option selected' : 'report-type-option'}>
+              <label className={reportOutputType === 'sitrep-provincial' ? 'report-type-option selected' : 'report-type-option'}>
                 <input
                   type="radio"
                   name="report-output-type"
                   value="sitrep-provincial"
-                  checked={isProvincialSitrep}
+                  checked={reportOutputType === 'sitrep-provincial'}
                   onChange={(event) => {
                     setReportOutputType(event.target.value)
                     setTipo('lluvias')
@@ -2515,6 +2694,20 @@ function App() {
                   }}
                 />
                 <span>SITREP provincial</span>
+              </label>
+              <label className={isComparison ? 'report-type-option selected' : 'report-type-option'}>
+                <input
+                  type="radio"
+                  name="report-output-type"
+                  value="sitrep-comparison"
+                  checked={isComparison}
+                  onChange={(event) => {
+                    setReportOutputType(event.target.value)
+                    setTipo('lluvias')
+                    setSelectedProvinces([])
+                  }}
+                />
+                <span>Comparar SITREP</span>
               </label>
               <label className={reportOutputType === 'water-bodies' ? 'report-type-option selected' : 'report-type-option'}>
                 <input
@@ -2595,6 +2788,27 @@ function App() {
             </>
           ) : (
             <>
+              {isComparison && (
+                <div className="comparison-intro">
+                  <div>
+                    <strong>Comparación de SITREP</strong>
+                    <span>Carga el PDF anterior y consulta el período actual. Las diferencias se mostrarán únicamente en HTML.</span>
+                  </div>
+                  <label>
+                    Alcance
+                    <select
+                      value={comparisonScope}
+                      onChange={(event) => {
+                        setComparisonScope(event.target.value)
+                        setSelectedProvinces([])
+                      }}
+                    >
+                      <option value="national">Nacional</option>
+                      <option value="provincial">Provincial</option>
+                    </select>
+                  </label>
+                </div>
+              )}
               {isReport24h ? (
                 <>
                   <div className="report24-date-row">
@@ -2628,18 +2842,27 @@ function App() {
                 </>
               ) : (
                 <>
-                  <label>
-                    Tipo de evento
-                    <select value={tipo} onChange={(event) => {
-                      const nextType = event.target.value
-                      setTipo(nextType)
-                      if (nextType !== 'lluvias') setReportOutputType('sitrep')
-                    }}>
-                      <option value="lluvias">Eventos por lluvias</option>
-                      <option value="noLluvias">Eventos no por lluvias</option>
-                      <option value="incendios">Eventos por incendios forestales</option>
-                    </select>
-                  </label>
+                  {isComparison ? (
+                    <label>
+                      Tipo de evento
+                      <select value="lluvias" disabled>
+                        <option value="lluvias">Eventos por lluvias</option>
+                      </select>
+                    </label>
+                  ) : (
+                    <label>
+                      Tipo de evento
+                      <select value={tipo} onChange={(event) => {
+                        const nextType = event.target.value
+                        setTipo(nextType)
+                        if (nextType !== 'lluvias') setReportOutputType('sitrep')
+                      }}>
+                        <option value="lluvias">Eventos por lluvias</option>
+                        <option value="noLluvias">Eventos no por lluvias</option>
+                        <option value="incendios">Eventos por incendios forestales</option>
+                      </select>
+                    </label>
+                  )}
                   {isProvincialSitrep ? (
                     <label>
                       Provincia
@@ -2725,19 +2948,6 @@ function App() {
                 />
               </label>
 
-              <label>
-                Nivel de afectación
-                <input
-                  type="number"
-                  min="1"
-                  max="5"
-                  step="1"
-                  required
-                  placeholder="Ej: 3"
-                  value={affectationLevel}
-                  onChange={(e) => setAffectationLevel(e.target.value)}
-                />
-              </label>
             </div>
           )}
 
@@ -2755,7 +2965,24 @@ function App() {
             </label>
           )}
 
-          <button type="submit" disabled={loading || !API_BASE_URL || !dateRangeValid}>{loading ? 'Consultando...' : 'Consultar'}</button>
+          {isComparison && (
+            <label className="comparison-upload">
+              SITREP anterior
+              <input type="file" accept="application/pdf,.pdf" onChange={onComparisonPdfFile} disabled={comparisonPdfLoading} />
+              <span className="file-status" aria-live="polite">
+                {comparisonPdfLoading
+                  ? 'Leyendo tablas del PDF...'
+                  : comparisonPdf
+                    ? `${comparisonPdf.filename} - ${comparisonPdf.pageCount} página${comparisonPdf.pageCount === 1 ? '' : 's'}`
+                    : comparisonFileName || 'Ningún archivo seleccionado'}
+              </span>
+              {comparisonPdfError && <span className="comparison-file-error">{comparisonPdfError}</span>}
+            </label>
+          )}
+
+          <button type="submit" disabled={loading || !API_BASE_URL || !dateRangeValid || (isComparison && !comparisonPdf)}>
+            {loading ? 'Consultando...' : isComparison ? 'Consultar y comparar' : 'Consultar'}
+          </button>
           {(isSitrep || isReport24h) && (
             <div className="sitrep-download-row">
               <button type="button" onClick={() => onDescargarPrincipal('pdf')} disabled={loading || hydrometeorologyLoading || !dateRangeValid}>
@@ -2809,6 +3036,122 @@ function App() {
           />
         )}
 
+        {isComparison && comparisonResult && (
+          <section className="comparison-results" aria-labelledby="comparison-results-title">
+            <div className="comparison-results-heading">
+              <div>
+                <span className="comparison-eyebrow">SITREP anterior vs datos actuales</span>
+                <h2 id="comparison-results-title">Validación tabla por tabla</h2>
+                <p>
+                  Archivo anterior: <strong>{comparisonResult.filename}</strong> ·{' '}
+                  {comparisonResult.inconsistencies.length} diferencia{comparisonResult.inconsistencies.length === 1 ? '' : 's'} detectada{comparisonResult.inconsistencies.length === 1 ? '' : 's'}
+                </p>
+              </div>
+              <div className="comparison-legend" aria-label="Leyenda de comparación">
+                <span><i className="comparison-legend-same" /> Sin modificación</span>
+                <span><i className="comparison-legend-increased" /> Aumentó</span>
+                <span><i className="comparison-legend-decreased" /> Se redujo</span>
+              </div>
+            </div>
+
+            <div className="comparison-sections">
+              {comparisonTables.map((section) => {
+                const sectionResults = comparisonResult.rows.filter((row) => row.tableId === section.id)
+                const sectionChanges = sectionResults.filter((row) => !['same', 'unavailable'].includes(row.status))
+                const sectionReductions = sectionResults.filter((row) => ['decreased', 'removed'].includes(row.status)).length
+                const sectionIncreases = sectionResults.filter((row) => ['increased', 'new'].includes(row.status)).length
+                const sectionChangeClass = sectionReductions ? 'has-reductions' : sectionIncreases ? 'has-increases' : ''
+                const sectionWarning = comparisonResult.warnings.find((warning) => warning.includes(`“${section.title}”`))
+                const currentRowKeys = new Set(section.rows.map((row) => row.__comparisonKey))
+                const removedRowCount = new Set(sectionResults
+                  .filter((row) => row.status === 'removed' && !currentRowKeys.has(row.rowKeyId))
+                  .map((row) => row.rowKeyId)).size
+
+                if (section.mode === 'summary') {
+                  const visibleCards = section.rows.filter((row) => {
+                    const comparison = comparisonCellMap.get(`${section.id}|${row.__comparisonKey}|Valor`)
+                    return n(row.value) !== 0 || n(comparison?.previous) !== 0
+                  })
+                  return (
+                    <article className="comparison-section" key={section.id}>
+                      <div className="block-title comparison-section-title">
+                        <span>{section.number}. {section.title}</span>
+                        <small className={sectionChangeClass}>{sectionChanges.length} diferencias</small>
+                      </div>
+                      {sectionWarning && <p className="comparison-section-warning">{sectionWarning}</p>}
+                      {visibleCards.length ? (
+                        <div className="summary-grid comparison-summary-grid">
+                          {visibleCards.map((row) => {
+                            const comparison = comparisonCellMap.get(`${section.id}|${row.__comparisonKey}|Valor`)
+                            const changed = comparison && !['same', 'unavailable'].includes(comparison.status)
+                            return (
+                              <div className={comparison ? `comparison-card-${comparison.status}` : 'comparison-card-same'} key={row.__comparisonKey}>
+                                <span>{row.label}</span>
+                                <strong>{formatInt(row.value)}</strong>
+                                {comparison && <small>Anterior: {formatInt(comparison.previous)}{changed ? ` · Variación: ${comparison.delta > 0 ? '+' : ''}${formatInt(comparison.delta)}` : ' · Coincide'}</small>}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      ) : <p className="comparison-no-data">Sin afectaciones registradas en esta sección.</p>}
+                    </article>
+                  )
+                }
+
+                return (
+                  <article className="comparison-section" key={section.id}>
+                    <div className="block-title comparison-section-title">
+                      <span>{section.number}. {section.title}</span>
+                      <small className={sectionChangeClass}>{sectionChanges.length} diferencias</small>
+                    </div>
+                    {sectionWarning && <p className="comparison-section-warning">{sectionWarning}</p>}
+                    {removedRowCount > 0 && <p className="comparison-removed-rows">{removedRowCount} fila{removedRowCount === 1 ? '' : 's'} del PDF anterior ya no consta{removedRowCount === 1 ? '' : 'n'} en los datos actuales.</p>}
+                    {section.rows.length ? (
+                      <div className="table-wrap comparison-section-table-wrap">
+                        <table className="comparison-section-table">
+                          <thead>
+                            <tr>{section.displayColumns.map((column) => <th key={`${section.id}-${column.key}`}>{column.label}</th>)}</tr>
+                          </thead>
+                          <tbody>
+                            {section.rows.map((row) => {
+                              const rowPresence = comparisonCellMap.get(`${section.id}|${row.__comparisonKey}|Registro`)
+                              return (
+                              <tr className={rowPresence && rowPresence.status !== 'same' ? 'comparison-row-new-record' : ''} key={`${section.id}-${row.__comparisonKey}`}>
+                                {section.displayColumns.map((column) => {
+                                  const comparison = comparisonCellMap.get(`${section.id}|${row.__comparisonKey}|${column.label}`)
+                                  const changed = comparison && !['same', 'unavailable'].includes(comparison.status)
+                                  return (
+                                    <td className={changed ? `comparison-cell-changed comparison-cell-${comparison.status}` : comparison ? 'comparison-cell-same' : ''} key={`${row.__comparisonKey}-${column.key}`}>
+                                      <span>{formatTableCellValue(column.key, row[column.key]) ?? '0'}</span>
+                                      {comparison && (
+                                        <small>
+                                          Anterior: {comparison.status === 'unavailable' ? 'No identificado' : formatComparisonValue(comparison.previous, comparison.numeric)}
+                                          {comparison.status === 'unavailable'
+                                            ? ''
+                                            : changed
+                                            ? comparison.numeric
+                                              ? ` · ${comparison.delta > 0 ? '+' : ''}${formatInt(comparison.delta)}`
+                                              : ' · Cambió'
+                                            : ' · Coincide'}
+                                        </small>
+                                      )}
+                                    </td>
+                                  )
+                                })}
+                              </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : <p className="comparison-no-data">Sin registros actuales para esta tabla.</p>}
+                  </article>
+                )
+              })}
+            </div>
+          </section>
+        )}
+
         {(isSitrep || isReport24h) && items.length > 0 && (
           <section className="preview">
             <h2>{isReport24h
@@ -2859,6 +3202,12 @@ function App() {
                               <img src={map.image} alt={`Mapa meteorológico de la región ${map.region.toLowerCase()}`} />
                             </figure>
                           ))}
+                          {hydrometeorology.legendImage && (
+                            <figure key="forecast-legend">
+                              <figcaption>ESCALA DE LLUVIAS</figcaption>
+                              <img src={hydrometeorology.legendImage} alt="Escala de intensidad de lluvias" />
+                            </figure>
+                          )}
                         </div>
                       </div>
                     )}
@@ -3494,8 +3843,18 @@ function App() {
                                   d={cantonPathData(canton, provincialCantonMap.project)}
                                   fill={fill}
                                   fillRule="evenodd"
-                                  stroke="#3f4b3f"
-                                  strokeWidth="1.1"
+                                  stroke={fill}
+                                  strokeWidth="3.2"
+                                  strokeLinejoin="round"
+                                  strokeLinecap="round"
+                                />
+                                <path
+                                  d={cantonPathData(canton, provincialCantonMap.project)}
+                                  fill="none"
+                                  stroke="#465568"
+                                  strokeWidth="0.9"
+                                  strokeLinejoin="round"
+                                  strokeLinecap="round"
                                 >
                                   <title>{`${canton.name}: ${value === undefined ? 'sin datos' : `${formatInt(value)} personas impactadas`}`}</title>
                                 </path>

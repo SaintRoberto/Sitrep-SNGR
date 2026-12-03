@@ -1,7 +1,10 @@
 import pymysql
 from pymysql.cursors import DictCursor
+import psycopg2
+from psycopg2.extras import RealDictCursor
 
 _db_config = None
+_auth_db_config = None
 
 
 def init_db(config):
@@ -36,3 +39,26 @@ def get_db_connection():
     # Fresh connection per query/request avoids shared-connection race conditions
     # when multiple endpoints are requested at the same time from the frontend.
     return _create_connection()
+
+
+def init_auth_db(config):
+    global _auth_db_config
+    _auth_db_config = {
+        "host": config.get("POSTGRES_HOST", "localhost"),
+        "port": int(config.get("POSTGRES_PORT", 5432)),
+        "dbname": config.get("POSTGRES_DB", "sitrep_auto"),
+        "user": config.get("POSTGRES_USER", ""),
+        "password": config.get("POSTGRES_PASSWORD", ""),
+    }
+
+
+def get_auth_db_connection():
+    if _auth_db_config is None:
+        raise RuntimeError("Authentication database is not initialized.")
+    if not _auth_db_config["user"]:
+        raise RuntimeError("POSTGRES_USER is required for authentication.")
+    return psycopg2.connect(
+        **_auth_db_config,
+        cursor_factory=RealDictCursor,
+        connect_timeout=5,
+    )

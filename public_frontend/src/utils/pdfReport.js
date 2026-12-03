@@ -15,6 +15,7 @@ import {
   buildCantonImpactMap, cantonImpactValue, cantonLabelPoint, cantonMapBounds,
   cantonProjection, projectedCantonPolygons, provinceCantons,
 } from './cantonImpactMap.js'
+import { aggregateRoadCategories } from './roadCategorySummary.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
 
@@ -684,10 +685,14 @@ function renderHydrometeorology(doc, currentY, data) {
 
 function renderHydrometeorologyForecast(doc, currentY, data) {
   const maps = Array.isArray(data.maps) ? data.maps.slice(0, 4) : []
-  if (maps.length !== 4) return currentY
+  const visuals = [
+    ...maps.map((map) => ({ label: map.region, image: map.image, aspectRatio: map.aspectRatio })),
+    ...(data.legendImage ? [{ label: 'ESCALA DE LLUVIAS', image: data.legendImage, aspectRatio: data.legendAspectRatio }] : []),
+  ].slice(0, 4)
+  if (!visuals.length) return currentY
   const gap = 2.5
-  const slotWidth = (PAGE.contentWidth - gap * 3) / 4
-  const imageHeights = maps.map((map) => Math.min(64, slotWidth / (map.aspectRatio || 0.72)))
+  const slotWidth = (PAGE.contentWidth - gap * (visuals.length - 1)) / visuals.length
+  const imageHeights = visuals.map((visual) => Math.min(64, slotWidth / (visual.aspectRatio || 0.72)))
   const mapsHeight = 5 + Math.max(...imageHeights)
   font(doc, 'normal', 7.6)
   const summaryLines = doc.splitTextToSize(data.text, PAGE.contentWidth)
@@ -701,12 +706,12 @@ function renderHydrometeorologyForecast(doc, currentY, data) {
     estimatedHeight: summaryLines.length * 3.6,
   })
   const mapsY = summaryBottom + 1
-  maps.forEach((map, index) => {
+  visuals.forEach((visual, index) => {
     const x = PAGE.left + index * (slotWidth + gap)
     font(doc, 'bold', 6.7, C.navy)
-    doc.text(map.region, x + slotWidth / 2, mapsY + 2.7, { align: 'center' })
+    doc.text(visual.label, x + slotWidth / 2, mapsY + 2.7, { align: 'center' })
     const imageHeight = imageHeights[index]
-    doc.addImage(map.image, 'PNG', x, mapsY + 5, slotWidth, imageHeight)
+    doc.addImage(visual.image, 'PNG', x, mapsY + 5, slotWidth, imageHeight)
   })
   return mapsY + mapsHeight + 3
 }
@@ -891,8 +896,13 @@ function indicatorGroups(items, viasItems) {
     if (has(items, item.key) && value !== 0) grouped.get(item.group).push({ ...item, value })
   })
   const infrastructure = grouped.get('Afectación a servicios básicos esenciales e infraestructura')
-  viasItems.map((row) => ({ label: String(row?.['Categoria de Vía'] || row?.Categoria || row?.categoria || '').trim(), value: n(row?.Kilometros || row?.kilometros) }))
-    .filter((row) => row.label && row.value !== 0).reverse().forEach((row) => infrastructure.unshift({ key: `via_${row.label}`, ...row, icon: 'metros vias afectados.png', decimal: true }))
+  const roadCategories = aggregateRoadCategories(viasItems).map((row) => ({
+    key: `via_${row.label}`,
+    ...row,
+    icon: 'metros vias afectados.png',
+    decimal: true,
+  }))
+  infrastructure.unshift(...roadCategories)
   return GROUPS.map((name) => ({ name, items: grouped.get(name) })).filter((group) => group.items.length)
 }
 
@@ -1908,14 +1918,23 @@ function renderProvinceImpactMap(doc, currentY, items, analystName, analystEmail
         if (ring.length < 3) return
         const points = ring.map(([x, y]) => [mapX + x * mapWidth / 600, mapY + y * mapHeight / 600])
         const vectors = points.slice(1).map(([x, y], index) => [x - points[index][0], y - points[index][1]])
-        doc.setFillColor(...fill); doc.setDrawColor(63, 75, 63); doc.setLineWidth(0.18)
+        doc.setFillColor(...fill); doc.setDrawColor(...fill); doc.setLineWidth(0.75)
         doc.lines(vectors, points[0][0], points[0][1], [1, 1], 'FD', true)
       }))
     })
+    cantons.forEach((canton) => projectedCantonPolygons(canton, project).forEach((polygon) => polygon.forEach((ring) => {
+      if (ring.length < 3) return
+      const points = ring.map(([x, y]) => [mapX + x * mapWidth / 600, mapY + y * mapHeight / 600])
+      const vectors = points.slice(1).map(([x, y], index) => [x - points[index][0], y - points[index][1]])
+      doc.setDrawColor(70, 85, 104); doc.setLineWidth(0.16)
+      doc.lines(vectors, points[0][0], points[0][1], [1, 1], 'S', true)
+    })))
     cantons.forEach((canton) => {
       const [labelX, labelY] = cantonLabelPoint(canton, project)
-      font(doc, 'bold', 2.5, [38, 50, 66])
-      doc.text(canton.name.toUpperCase(), mapX + labelX * mapWidth / 600, mapY + labelY * mapHeight / 600, { align: 'center', maxWidth: 18 })
+      const labelSize = cantons.length <= 10 ? 5 : cantons.length <= 16 ? 4.2 : 3.4
+      const labelWidth = cantons.length <= 10 ? 26 : cantons.length <= 16 ? 22 : 18
+      font(doc, 'bold', labelSize, [38, 50, 66])
+      doc.text(canton.name.toUpperCase(), mapX + labelX * mapWidth / 600, mapY + labelY * mapHeight / 600, { align: 'center', maxWidth: labelWidth })
     })
   } else {
     const summary = buildProvinceImpactMap(items)

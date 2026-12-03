@@ -81,6 +81,18 @@ export function impactLevel(value, maximum, hasData = true) {
   return 'maximum'
 }
 
+export function impactLevelNumber(value, hasData = true) {
+  const levels = {
+    none: 0,
+    low: 1,
+    yellowGreen: 2,
+    medium: 3,
+    high: 4,
+    maximum: 5,
+  }
+  return levels[impactLevel(value, 0, hasData)]
+}
+
 export function impactColor(value, maximum, hasData = true) {
   return IMPACT_COLORS[impactLevel(value, maximum, hasData)]
 }

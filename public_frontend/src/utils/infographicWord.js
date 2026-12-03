@@ -219,7 +219,10 @@ function provinceTable(options) {
 function hydro(options) {
   const data = options.hydrometeorology; if (!data) return [p([run('No se adjuntó boletín hidrometeorológico.', { color: C.gray })])]
   const images = data.type === 'forecast'
-    ? (data.maps || []).map((map) => ({ label: map.region, value: map.image, aspectRatio: map.aspectRatio }))
+    ? [
+        ...(data.maps || []).map((map) => ({ label: map.region, value: map.image, aspectRatio: map.aspectRatio })),
+        ...(data.legendImage ? [{ label: 'ESCALA DE LLUVIAS', value: data.legendImage, aspectRatio: data.legendAspectRatio }] : []),
+      ]
     : [{
         label: data.label || '',
         value: data.mapImage || data.images?.[0] || data.tableImage,

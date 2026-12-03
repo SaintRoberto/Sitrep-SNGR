@@ -71,9 +71,34 @@ export function cantonProjection(bounds, width = 600, height = 600, padding = 24
   ]
 }
 
+function smoothClosedRing(ring, iterations = 1) {
+  if (!Array.isArray(ring) || ring.length < 6) return ring
+  let points = [...ring]
+  const first = points[0]
+  const last = points.at(-1)
+  if (first && last && first[0] === last[0] && first[1] === last[1]) points = points.slice(0, -1)
+  for (let iteration = 0; iteration < iterations; iteration += 1) {
+    if (points.length < 5) break
+    const next = []
+    points.forEach((point, index) => {
+      const following = points[(index + 1) % points.length]
+      next.push([
+        point[0] * 0.75 + following[0] * 0.25,
+        point[1] * 0.75 + following[1] * 0.25,
+      ])
+      next.push([
+        point[0] * 0.25 + following[0] * 0.75,
+        point[1] * 0.25 + following[1] * 0.75,
+      ])
+    })
+    points = next
+  }
+  return points.length ? [...points, points[0]] : ring
+}
+
 export function projectedCantonPolygons(canton, project) {
   const polygons = canton?.type === 'Polygon' ? [canton.coordinates] : canton?.coordinates || []
-  return polygons.map((polygon) => polygon.map((ring) => ring.map(project)))
+  return polygons.map((polygon) => polygon.map((ring) => smoothClosedRing(ring.map(project))))
 }
 
 export function cantonPathData(canton, project) {

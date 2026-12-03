@@ -551,6 +551,448 @@ button.whatsapp-message-button {
   grid-column: 1 / -1;
 }
 
+.comparison-intro {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+  gap: 18px;
+  align-items: end;
+  padding: 16px;
+  border: 1px solid #99c7bd;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #f0fdfa, #f8fafc);
+}
+
+.comparison-intro > div {
+  display: grid;
+  gap: 5px;
+}
+
+.comparison-intro strong {
+  color: #115e59;
+  font-size: 17px;
+}
+
+.comparison-intro span {
+  color: #475569;
+  line-height: 1.4;
+}
+
+.comparison-upload {
+  grid-column: 1 / -1;
+  padding: 14px;
+  border: 1px dashed #0f766e;
+  border-radius: 10px;
+  background: #f0fdfa;
+}
+
+.comparison-file-error {
+  color: #b91c1c;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.comparison-results {
+  margin-top: 22px;
+  padding: 20px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.07);
+}
+
+.comparison-results-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.comparison-results-heading h2 {
+  margin: 3px 0 5px;
+  color: #0f172a;
+}
+
+.comparison-results-heading p {
+  margin: 0;
+  color: #475569;
+}
+
+.comparison-results-heading p strong {
+  color: #173d70;
+}
+
+.comparison-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.comparison-legend span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.comparison-legend i {
+  width: 15px;
+  height: 15px;
+  border: 1px solid #cbd5e1;
+  border-radius: 3px;
+}
+
+.comparison-legend-same {
+  background: #fff;
+}
+
+.comparison-legend-increased {
+  background: #dcfce7;
+  border-color: #22c55e !important;
+}
+
+.comparison-legend-decreased {
+  background: #fee2e2;
+  border-color: #ef4444 !important;
+}
+
+.comparison-sections {
+  display: grid;
+  gap: 22px;
+}
+
+.comparison-section {
+  min-width: 0;
+}
+
+.comparison-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 0;
+}
+
+.comparison-section-title small {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: 11px;
+}
+
+.comparison-section-title small.has-reductions {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.comparison-section-title small.has-increases {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.comparison-section-warning,
+.comparison-removed-rows {
+  margin: 7px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.comparison-section-warning {
+  border: 1px solid #f4c979;
+  background: #fffbeb;
+  color: #854d0e;
+}
+
+.comparison-removed-rows {
+  border: 1px solid #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+  font-weight: 700;
+}
+
+.comparison-summary-grid > div {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 10px;
+  align-items: center;
+}
+
+.comparison-summary-grid > div > small {
+  grid-column: 1 / -1;
+  color: #475569;
+  font-size: 11px;
+}
+
+.comparison-summary-grid > .comparison-card-decreased,
+.comparison-summary-grid > .comparison-card-removed {
+  border: 2px solid #ef4444;
+  background: #fef2f2;
+}
+
+.comparison-summary-grid > .comparison-card-decreased > small,
+.comparison-summary-grid > .comparison-card-removed > small {
+  color: #991b1b;
+  font-weight: 700;
+}
+
+.comparison-summary-grid > .comparison-card-increased,
+.comparison-summary-grid > .comparison-card-new {
+  border: 2px solid #22c55e;
+  background: #f0fdf4;
+}
+
+.comparison-summary-grid > .comparison-card-increased > small,
+.comparison-summary-grid > .comparison-card-new > small {
+  color: #166534;
+  font-weight: 700;
+}
+
+.comparison-summary-grid > .comparison-card-changed {
+  border: 2px solid #eab308;
+  background: #fefce8;
+}
+
+.comparison-summary-grid > .comparison-card-changed > small {
+  color: #854d0e;
+  font-weight: 700;
+}
+
+.comparison-summary-grid > .comparison-card-same {
+  border-color: #d7e1f2;
+  background: #fff;
+}
+
+.comparison-section-table-wrap {
+  max-height: 560px;
+  overflow: auto;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+
+.comparison-section-table {
+  min-width: max-content;
+  width: 100%;
+}
+
+.comparison-section-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.comparison-section-table th {
+  min-width: 105px;
+  background: #173d70;
+  color: #fff;
+}
+
+.comparison-section-table td {
+  min-width: 105px;
+  vertical-align: top;
+}
+
+.comparison-section-table td > span,
+.comparison-section-table td > small {
+  display: block;
+}
+
+.comparison-section-table td > small {
+  margin-top: 3px;
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.comparison-cell-same {
+  background: #fff;
+}
+
+.comparison-cell-changed {
+  outline: 2px solid #eab308;
+  outline-offset: -2px;
+  background: #fefce8;
+}
+
+.comparison-cell-changed > span,
+.comparison-cell-changed > small {
+  color: #854d0e !important;
+  font-weight: 800;
+}
+
+.comparison-cell-new,
+.comparison-cell-increased {
+  background: #f0fdf4;
+  outline-color: #22c55e;
+}
+
+.comparison-cell-new > span,
+.comparison-cell-new > small,
+.comparison-cell-increased > span,
+.comparison-cell-increased > small {
+  color: #166534 !important;
+}
+
+.comparison-cell-decreased,
+.comparison-cell-removed {
+  background: #fef2f2;
+  outline-color: #ef4444;
+}
+
+.comparison-cell-decreased > span,
+.comparison-cell-decreased > small,
+.comparison-cell-removed > span,
+.comparison-cell-removed > small {
+  color: #991b1b !important;
+}
+
+.comparison-no-data {
+  margin: 0;
+  padding: 18px;
+  border: 1px dashed #94a3b8;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #64748b;
+  text-align: center;
+}
+
+.comparison-eyebrow {
+  color: #0f766e;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.comparison-filter {
+  display: flex;
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.comparison-filter input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  padding: 0;
+  accent-color: #0f766e;
+}
+
+.comparison-warnings {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid #f4c979;
+  border-radius: 8px;
+  background: #fffbeb;
+  color: #854d0e;
+}
+
+.comparison-warnings p {
+  margin: 3px 0;
+}
+
+.comparison-table-wrap {
+  max-height: 640px;
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.comparison-table {
+  min-width: 980px;
+}
+
+.comparison-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.comparison-table th {
+  background: #173d70;
+  color: #fff;
+}
+
+.comparison-table td:nth-child(4),
+.comparison-table td:nth-child(5),
+.comparison-table td:nth-child(6) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.comparison-row.comparison-new,
+.comparison-row.comparison-increased {
+  background: #fff7ed;
+}
+
+.comparison-row.comparison-removed,
+.comparison-row.comparison-decreased {
+  background: #fef2f2;
+}
+
+.comparison-delta-positive {
+  color: #b45309;
+  font-weight: 800;
+}
+
+.comparison-delta-negative {
+  color: #b91c1c;
+  font-weight: 800;
+}
+
+.comparison-status {
+  display: inline-flex;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.comparison-status-same {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.comparison-status-new,
+.comparison-status-increased {
+  background: #ffedd5;
+  color: #9a3412;
+}
+
+.comparison-status-removed,
+.comparison-status-decreased {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.comparison-empty {
+  display: grid;
+  gap: 4px;
+  padding: 28px;
+  border: 1px solid #86efac;
+  border-radius: 10px;
+  background: #f0fdf4;
+  color: #166534;
+  text-align: center;
+}
+
+.comparison-empty-error {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
 .file-status {
   min-height: 20px;
   color: #475569;
@@ -560,7 +1002,7 @@ button.whatsapp-message-button {
 
 .forecast-maps {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 10px;
   align-items: start;
 }
@@ -583,6 +1025,7 @@ button.whatsapp-message-button {
   width: 100%;
   height: 300px;
   object-fit: contain;
+  object-position: top center;
 }
 
 .forecast-summary {
@@ -595,6 +1038,15 @@ button.whatsapp-message-button {
   .form-grid,
   .hydrometeorology-layout {
     grid-template-columns: 1fr;
+  }
+
+  .comparison-intro {
+    grid-template-columns: 1fr;
+  }
+
+  .comparison-results-heading {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .forecast-maps {
