@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { authRequest } from './authApi.js'
 import ManualBulletinPreview from './ManualBulletinPreview.jsx'
 import {
@@ -6,38 +6,135 @@ import {
   buildManualHydrometeorology,
   EMPTY_MANUAL_BULLETIN,
   imageFileToPng,
-  loadStoredManualBulletin,
   normalizeManualBulletin,
 } from './utils/manualHydroBulletin.js'
 
-// Página de ingreso manual del boletín del INAMHI (solo administradores). Al
-// guardar, el boletín se graba en la base de datos y se vuelve a Reportes con él elegido.
-export default function HydroBulletinPage({ token, onSaved, onBack }) {
-  const [bulletin, setBulletin] = useState(() => loadStoredManualBulletin() || normalizeManualBulletin(EMPTY_MANUAL_BULLETIN))
+const formatDate = (value) => (value ? new Date(value).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' }) : '')
+
+// Página "Boletines INAMHI" (solo administradores): primero la lista de boletines
+// guardados (editar, eliminar, usar en el SITREP) y, con "Nuevo" o "Editar", el formulario.
+export default function HydroBulletinPage({ token, onUse, onChanged, onBack }) {
+  const [items, setItems] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  // null: lista; { id: null }: nuevo; { id, bulletin }: edición.
+  const [editing, setEditing] = useState(null)
+  const [busyId, setBusyId] = useState(null)
+
+  const loadItems = useCallback(() => {
+    return authRequest('/api/hydro-bulletins', { token })
+      .then((data) => { setItems(data.items || []); setError('') })
+      .catch((err) => setError(`No se pudieron cargar los boletines: ${err.message}`))
+      .finally(() => setLoading(false))
+  }, [token])
+
+  useEffect(() => { loadItems() }, [loadItems])
+
+  const openNew = () => { setNotice(''); setError(''); setEditing({ id: null, bulletin: normalizeManualBulletin(EMPTY_MANUAL_BULLETIN) }) }
+
+  const openEdit = async (item) => {
+    setNotice(''); setError(''); setBusyId(item.id)
+    try {
+      const data = await authRequest(`/api/hydro-bulletins/${item.id}`, { token })
+      setEditing({ id: item.id, bulletin: normalizeManualBulletin(data.item.datos) })
+    } catch (err) {
+      setError(`No se pudo abrir el boletín: ${err.message}`)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const remove = async (item) => {
+    if (!window.confirm(`¿Eliminar definitivamente el boletín "${item.titulo}"? Esta acción no se puede deshacer.`)) return
+    setNotice(''); setError(''); setBusyId(item.id)
+    try {
+      const data = await authRequest(`/api/hydro-bulletins/${item.id}`, { token, method: 'DELETE' })
+      setNotice(data.message || 'Boletín eliminado')
+      onChanged?.()
+      await loadItems()
+    } catch (err) {
+      setError(`No se pudo eliminar el boletín: ${err.message}`)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const onSaved = async (message) => {
+    setEditing(null)
+    setNotice(message)
+    onChanged?.()
+    await loadItems()
+  }
+
+  if (editing) {
+    return (
+      <BulletinForm
+        token={token}
+        bulletinId={editing.id}
+        initialBulletin={editing.bulletin}
+        onSaved={onSaved}
+        onCancel={() => setEditing(null)}
+      />
+    )
+  }
+
+  return (
+    <main className="hydro-page">
+      <div className="hydro-page-heading">
+        <div>
+          <span>Administración</span>
+          <h1>Boletines del INAMHI</h1>
+          <p>Boletines ingresados a mano para la sección "2. Situación Hidrometeorológica actual" del SITREP y la infografía.</p>
+        </div>
+        <div className="hydro-page-heading-actions">
+          <button type="button" className="secondary" onClick={onBack}>← Volver a reportes</button>
+          <button type="button" onClick={openNew}>+ Nuevo boletín</button>
+        </div>
+      </div>
+      {error && <div className="auth-alert auth-alert-error users-page-alert">{error}</div>}
+      {notice && <div className="auth-alert auth-alert-success users-page-alert">{notice}</div>}
+      <section className="users-table-card">
+        {loading ? <div className="users-empty">Cargando boletines…</div> : !items.length ? (
+          <div className="users-empty">Todavía no hay boletines guardados. Usa "+ Nuevo boletín" para crear el primero.</div>
+        ) : (
+          <div className="users-table-wrap">
+            <table className="users-table">
+              <thead>
+                <tr><th>Título</th><th>Amenaza</th><th>Vigencia</th><th>Creado</th><th>Acciones</th></tr>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td><strong>{item.titulo}</strong></td>
+                    <td>{item.amenaza}</td>
+                    <td>{item.vigencia}</td>
+                    <td>{formatDate(item.creado_en)}{item.creado_por && <small>{item.creado_por}</small>}</td>
+                    <td>
+                      <div className="user-actions">
+                        <button type="button" onClick={() => onUse(item.id)} disabled={busyId === item.id}>Usar en SITREP</button>
+                        <button type="button" onClick={() => openEdit(item)} disabled={busyId === item.id}>Editar</button>
+                        <button type="button" className="danger" onClick={() => remove(item)} disabled={busyId === item.id}>Eliminar</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </main>
+  )
+}
+
+// Formulario de creación / edición con vista previa.
+function BulletinForm({ token, bulletinId, initialBulletin, onSaved, onCancel }) {
+  const [bulletin, setBulletin] = useState(initialBulletin)
   const [imageError, setImageError] = useState('')
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [savedBulletins, setSavedBulletins] = useState([])
-  const [baseStatus, setBaseStatus] = useState('')
   const preview = useMemo(() => buildManualHydrometeorology(bulletin), [bulletin])
-
-  useEffect(() => {
-    authRequest('/api/hydro-bulletins', { token })
-      .then((data) => setSavedBulletins(data.items || []))
-      .catch((err) => setBaseStatus(`No se pudieron cargar los boletines guardados: ${err.message}`))
-  }, [token])
-
-  const loadBase = async (id) => {
-    if (!id) return
-    setBaseStatus('Cargando boletín...')
-    try {
-      const data = await authRequest(`/api/hydro-bulletins/${id}`, { token })
-      setBulletin(normalizeManualBulletin(data.item.datos))
-      setBaseStatus('')
-    } catch (err) {
-      setBaseStatus(`No se pudo cargar el boletín: ${err.message}`)
-    }
-  }
 
   const update = (changes) => setBulletin((current) => ({ ...current, ...changes }))
   const updateZone = (index, value) => setBulletin((current) => ({
@@ -113,11 +210,12 @@ export default function HydroBulletinPage({ token, onSaved, onBack }) {
     setFormError('')
     setSaving(true)
     try {
-      const data = await authRequest('/api/hydro-bulletins', { token, method: 'POST', body: JSON.stringify({ datos: bulletin }) })
-      onSaved(data.item.id)
+      const data = await authRequest(bulletinId ? `/api/hydro-bulletins/${bulletinId}` : '/api/hydro-bulletins', {
+        token, method: bulletinId ? 'PUT' : 'POST', body: JSON.stringify({ datos: bulletin }),
+      })
+      await onSaved(data.message || 'Boletín guardado')
     } catch (err) {
       setFormError(err.message || 'No se pudo guardar el boletín.')
-    } finally {
       setSaving(false)
     }
   }
@@ -126,27 +224,14 @@ export default function HydroBulletinPage({ token, onSaved, onBack }) {
     <main className="hydro-page">
       <div className="hydro-page-heading">
         <div>
-          <span>Administración</span>
-          <h1>Boletín del INAMHI</h1>
-          <p>Se mostrará en la sección "2. Situación Hidrometeorológica actual" del SITREP y en la infografía. Al guardar queda registrado para elegirlo después.</p>
+          <span>Boletines del INAMHI</span>
+          <h1>{bulletinId ? 'Editar boletín' : 'Nuevo boletín'}</h1>
+          <p>Se mostrará en la sección "2. Situación Hidrometeorológica actual" del SITREP y en la infografía.</p>
         </div>
-        <button type="button" className="secondary" onClick={onBack}>← Volver a reportes</button>
+        <button type="button" className="secondary" onClick={onCancel} disabled={saving}>← Volver a la lista</button>
       </div>
       <div className="hydro-page-layout">
       <section className="hydro-page-card hydro-editor">
-        <label>
-          Partir de un boletín guardado (opcional)
-          <select value="" onChange={(event) => loadBase(event.target.value)}>
-            <option value="">— Elegir para copiar sus datos —</option>
-            {savedBulletins.map((item) => (
-              <option key={item.id} value={String(item.id)}>
-                {[item.titulo, item.amenaza, item.vigencia].filter(Boolean).join(' · ')} ({new Date(item.creado_en).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' })})
-              </option>
-            ))}
-          </select>
-          {baseStatus && <small className="file-status">{baseStatus}</small>}
-        </label>
-
         <div className="hydro-editor-grid">
           <label>
             Color de la alerta
@@ -193,8 +278,8 @@ export default function HydroBulletinPage({ token, onSaved, onBack }) {
 
         {formError && <p className="hydro-editor-error">{formError}</p>}
         <div className="hydro-page-actions">
-          <button type="button" className="secondary" onClick={() => setBulletin(normalizeManualBulletin(EMPTY_MANUAL_BULLETIN))} disabled={saving}>Limpiar</button>
-          <button type="button" onClick={save} disabled={saving}>{saving ? 'Guardando...' : 'Guardar y usar en el SITREP'}</button>
+          <button type="button" className="secondary" onClick={onCancel} disabled={saving}>Cancelar</button>
+          <button type="button" onClick={save} disabled={saving}>{saving ? 'Guardando...' : bulletinId ? 'Guardar cambios' : 'Guardar boletín'}</button>
         </div>
       </section>
       <section className="hydro-page-card hydro-page-preview">

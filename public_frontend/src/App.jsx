@@ -1373,7 +1373,7 @@ function sitrepScopes(user) {
   return { national: user.tipo_usuario !== 'provincial', provincial: true }
 }
 
-function App({ user = null, bulletinSelection = null }) {
+function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
   const allowReport24h = canGenerateReport24h(user)
   const allowedScopes = sitrepScopes(user)
   const maxSelectableDateTime = useMemo(() => toDateTimeInputValue(new Date()), [])
@@ -1615,25 +1615,27 @@ function App({ user = null, bulletinSelection = null }) {
     }
   }
 
-  // Al guardar un boletín en la página "Boletines INAMHI" se vuelve aquí con ese boletín elegido.
+  // Si en "Boletines INAMHI" se edita o elimina un boletín, se actualiza la lista y,
+  // si era el elegido, se vuelve a cargar (o se quita si ya no existe).
+  useEffect(() => {
+    if (!bulletinsVersion) return
+    loadSavedBulletins()
+    if (!savedBulletinId) return
+    bulletinRequest(`/api/hydro-bulletins/${savedBulletinId}`)
+      .then((data) => applyManualBulletin(data.item.datos, savedBulletinId))
+      .catch(() => {
+        setSavedBulletinId('')
+        if (hydrometeorology?.format === 'manual') setHydrometeorology(null)
+      })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bulletinsVersion])
+
+  // Con "Usar en SITREP" en la página "Boletines INAMHI" se vuelve aquí con ese boletín elegido.
   useEffect(() => {
     if (!bulletinSelection?.id) return
     loadSavedBulletins().then(() => onSelectSavedBulletin(String(bulletinSelection.id)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bulletinSelection])
-
-  const onDeleteSavedBulletin = async () => {
-    const selected = savedBulletins.find((item) => String(item.id) === savedBulletinId)
-    if (!selected || !window.confirm(`¿Eliminar el boletín "${selected.titulo}"?`)) return
-    try {
-      await bulletinRequest(`/api/hydro-bulletins/${selected.id}`, { method: 'DELETE' })
-      if (hydrometeorology?.format === 'manual') setHydrometeorology(null)
-      setSavedBulletinId('')
-      loadSavedBulletins()
-    } catch (err) {
-      setSavedBulletinsStatus(`No se pudo eliminar el boletín: ${err.message}`)
-    }
-  }
 
   const onComparisonPdfFile = async (event) => {
     const input = event.currentTarget
@@ -3176,7 +3178,6 @@ function App({ user = null, bulletinSelection = null }) {
                   ))}
                 </select>
               </label>
-              <button type="button" className="secondary" onClick={onDeleteSavedBulletin} disabled={!savedBulletinId}>Eliminar</button>
               {savedBulletinsStatus && <small className="file-status">{savedBulletinsStatus}</small>}
             </div>
           )}

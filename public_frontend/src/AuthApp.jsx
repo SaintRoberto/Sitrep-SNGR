@@ -394,6 +394,7 @@ export default function AuthApp() {
   const [checking, setChecking] = useState(Boolean(token))
   const [view, setView] = useState(() => new URLSearchParams(window.location.search).has('google_drive') ? 'drive' : 'reports')
   const [bulletinSelection, setBulletinSelection] = useState(null)
+  const [bulletinsVersion, setBulletinsVersion] = useState(0)
 
   const logout = useCallback(() => {
     localStorage.removeItem(AUTH_TOKEN_KEY); setToken(''); setUser(null); setView('reports')
@@ -418,12 +419,13 @@ export default function AuthApp() {
         <HydroBulletinPage
           token={token}
           onBack={() => setView('reports')}
-          onSaved={(id) => { setBulletinSelection({ id, at: Date.now() }); setView('reports') }}
+          onUse={(id) => { setBulletinSelection({ id, at: Date.now() }); setView('reports') }}
+          onChanged={() => setBulletinsVersion((version) => version + 1)}
         />
       )}
       {/* Reportes queda montado al cambiar de página para no perder la consulta. */}
       <div hidden={view !== 'reports' && user.rol === 'administrador'}>
-        <App user={user} bulletinSelection={bulletinSelection} />
+        <App user={user} bulletinSelection={bulletinSelection} bulletinsVersion={bulletinsVersion} />
       </div>
     </div>
   )

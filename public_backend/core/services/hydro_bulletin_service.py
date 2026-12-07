@@ -95,6 +95,29 @@ def create_hydro_bulletin(datos, user_id):
         connection.close()
 
 
+def update_hydro_bulletin(bulletin_id, datos):
+    _ensure_table()
+    connection = get_auth_db_connection()
+    try:
+        with connection, connection.cursor() as cursor:
+            cursor.execute("""
+                UPDATE boletines_inamhi
+                SET titulo = %s, amenaza = %s, vigencia = %s, datos = %s
+                WHERE id = %s
+                RETURNING id, titulo, amenaza, vigencia, creado_en
+            """, (
+                str(datos.get("title", "")).strip()[:200],
+                str(datos.get("threat", "")).strip()[:200],
+                str(datos.get("validity", "")).strip(),
+                Json(datos),
+                bulletin_id,
+            ))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+    finally:
+        connection.close()
+
+
 def delete_hydro_bulletin(bulletin_id):
     _ensure_table()
     connection = get_auth_db_connection()

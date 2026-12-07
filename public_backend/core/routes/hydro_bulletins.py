@@ -7,6 +7,7 @@ from ..services.hydro_bulletin_service import (
     delete_hydro_bulletin,
     get_hydro_bulletin,
     list_hydro_bulletins,
+    update_hydro_bulletin,
 )
 from .auth import require_admin
 
@@ -81,6 +82,24 @@ def bulletins_create():
         current_app.logger.exception("No se pudo guardar el boletín del INAMHI")
         return jsonify({"error": "No se pudo guardar el boletín"}), 500
     return jsonify({"message": "Boletín guardado", "item": _serialize(item)}), 201
+
+
+@hydro_bulletins_bp.put("/<int:bulletin_id>")
+@require_admin
+def bulletins_update(bulletin_id):
+    payload = request.get_json(silent=True) or {}
+    datos = payload.get("datos")
+    error = _validate(datos)
+    if error:
+        return jsonify({"error": error}), 400
+    try:
+        item = update_hydro_bulletin(bulletin_id, datos)
+    except Exception:
+        current_app.logger.exception("No se pudo actualizar el boletín del INAMHI")
+        return jsonify({"error": "No se pudo actualizar el boletín"}), 500
+    if not item:
+        return jsonify({"error": "Boletín no encontrado"}), 404
+    return jsonify({"message": "Boletín actualizado", "item": _serialize(item)})
 
 
 @hydro_bulletins_bp.delete("/<int:bulletin_id>")
