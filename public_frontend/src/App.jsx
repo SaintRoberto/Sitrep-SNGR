@@ -11,8 +11,9 @@ import { exportProvincialInfographicWord } from './utils/provincialInfographicWo
 import { exportReport24InfographicPdf } from './utils/report24InfographicPdf.js'
 import { exportWaterBodiesPdf } from './utils/waterBodiesPdf.js'
 import { processHydrometeorologyPdf } from './utils/hydrometeorologyPdf.js'
-import HydroBulletinEditor from './HydroBulletinEditor.jsx'
-import { EMPTY_MANUAL_BULLETIN, loadStoredManualBulletin, MANUAL_BULLETIN_STORAGE_KEY } from './utils/manualHydroBulletin.js'
+import { buildManualHydrometeorology, MANUAL_BULLETIN_STORAGE_KEY, normalizeManualBulletin } from './utils/manualHydroBulletin.js'
+import ManualBulletinPreview from './ManualBulletinPreview.jsx'
+import { AUTH_TOKEN_KEY, authRequest } from './authApi.js'
 import { comparisonLabelKey, compareSitrepTables, extractSitrepFile, HIGH_INCREASE_THRESHOLD, summarizeComparisonChanges } from './utils/sitrepComparison.js'
 import { shortHeaderLabel } from './utils/shortLabel.js'
 import { aggregateRoadCategories, isUndefinedRoadCategory, reconcileRoadKilometers, roadKilometersTotal } from './utils/roadCategorySummary.js'
@@ -1362,13 +1363,24 @@ function canGenerateReport24h(user) {
   return user.rol === 'administrador' || ['admin', 'administrador'].includes(username)
 }
 
-function App({ user = null }) {
+// Carga del boletín PDF del INAMHI en la Consulta de Eventos (oculta por ahora).
+const SHOW_HYDRO_PDF_UPLOAD = false
+
+// Tipo de usuario: el nacional (y el administrador) genera el SITREP nacional y
+// el provincial; el usuario provincial solo genera el provincial.
+function sitrepScopes(user) {
+  if (!user || user.rol === 'administrador') return { national: true, provincial: true }
+  return { national: user.tipo_usuario !== 'provincial', provincial: true }
+}
+
+function App({ user = null, bulletinSelection = null }) {
   const allowReport24h = canGenerateReport24h(user)
+  const allowedScopes = sitrepScopes(user)
   const maxSelectableDateTime = useMemo(() => toDateTimeInputValue(new Date()), [])
   const [tipo, setTipo] = useState('lluvias')
   const [selectedProvinces, setSelectedProvinces] = useState([])
-  const [reportOutputType, setReportOutputType] = useState('sitrep')
-  const [comparisonScope, setComparisonScope] = useState('national')
+  const [reportOutputType, setReportOutputType] = useState(allowedScopes.national ? 'sitrep' : 'sitrep-provincial')
+  const [comparisonScope, setComparisonScope] = useState(allowedScopes.national ? 'national' : 'provincial')
   const isReport24h = reportOutputType === 'report-24h'
   const isComparison = reportOutputType === 'sitrep-comparison'
   const isProvincialSitrep = reportOutputType === 'sitrep-provincial' || (isComparison && comparisonScope === 'provincial')
@@ -1416,8 +1428,10 @@ function App({ user = null }) {
   const [hydrometeorologyFile, setHydrometeorologyFile] = useState('')
   const [hydrometeorologyLoading, setHydrometeorologyLoading] = useState(false)
   const hydrometeorologyRequest = useRef(0)
-  const [showHydroEditor, setShowHydroEditor] = useState(false)
-  const [manualBulletin, setManualBulletin] = useState(loadStoredManualBulletin)
+  const [savedBulletins, setSavedBulletins] = useState([])
+  const [savedBulletinId, setSavedBulletinId] = useState('')
+  const [savedBulletinsStatus, setSavedBulletinsStatus] = useState('')
+  const isAdmin = user?.rol === 'administrador'
   const [comparisonPdf, setComparisonPdf] = useState(null)
   const [comparisonFileName, setComparisonFileName] = useState('')
   const [comparisonPdfLoading, setComparisonPdfLoading] = useState(false)
@@ -1539,6 +1553,7 @@ function App({ user = null }) {
     const requestId = hydrometeorologyRequest.current + 1
     hydrometeorologyRequest.current = requestId
     setHydrometeorology(null)
+    setSavedBulletinId('')
     setHydrometeorologyFile(file?.name || '')
     setError('')
     if (!file) return
@@ -1557,26 +1572,67 @@ function App({ user = null }) {
     }
   }
 
-  const onSaveManualBulletin = (draft, data) => {
+  // Boletines del INAMHI ingresados a mano y guardados en la base de datos (solo administradores).
+  const bulletinRequest = (path, options = {}) => authRequest(path, { ...options, token: localStorage.getItem(AUTH_TOKEN_KEY) || '' })
+
+  const loadSavedBulletins = useCallback(() => {
+    if (!isAdmin) return Promise.resolve()
+    return authRequest('/api/hydro-bulletins', { token: localStorage.getItem(AUTH_TOKEN_KEY) || '' })
+      .then((data) => { setSavedBulletins(data.items || []); setSavedBulletinsStatus('') })
+      .catch((err) => setSavedBulletinsStatus(`No se pudieron cargar los boletines guardados: ${err.message}`))
+  }, [isAdmin])
+
+  useEffect(() => { loadSavedBulletins() }, [loadSavedBulletins])
+
+  const applyManualBulletin = (draft, id) => {
     hydrometeorologyRequest.current += 1
-    setManualBulletin(draft)
+    const normalized = normalizeManualBulletin(draft)
     try {
-      localStorage.setItem(MANUAL_BULLETIN_STORAGE_KEY, JSON.stringify(draft))
+      localStorage.setItem(MANUAL_BULLETIN_STORAGE_KEY, JSON.stringify(normalized))
     } catch {
       // Si el navegador no tiene espacio, el boletín se usa igual en esta sesión.
     }
     setHydrometeorologyLoading(false)
     setHydrometeorologyFile('')
-    setHydrometeorology(data)
+    setHydrometeorology(buildManualHydrometeorology(normalized, { filename: `Boletín guardado #${id}` }))
+    setSavedBulletinId(String(id))
     setError('')
-    setShowHydroEditor(false)
   }
 
-  const onClearManualBulletin = () => {
-    localStorage.removeItem(MANUAL_BULLETIN_STORAGE_KEY)
-    setManualBulletin(null)
-    if (hydrometeorology?.format === 'manual') setHydrometeorology(null)
-    setShowHydroEditor(false)
+  const onSelectSavedBulletin = async (id) => {
+    if (!id) {
+      setSavedBulletinId('')
+      if (hydrometeorology?.format === 'manual') setHydrometeorology(null)
+      return
+    }
+    setSavedBulletinsStatus('Cargando boletín...')
+    try {
+      const data = await bulletinRequest(`/api/hydro-bulletins/${id}`)
+      applyManualBulletin(data.item.datos, id)
+      setSavedBulletinsStatus('')
+    } catch (err) {
+      setSavedBulletinsStatus(`No se pudo cargar el boletín: ${err.message}`)
+    }
+  }
+
+  // Al guardar un boletín en la página "Boletines INAMHI" se vuelve aquí con ese boletín elegido.
+  useEffect(() => {
+    if (!bulletinSelection?.id) return
+    loadSavedBulletins().then(() => onSelectSavedBulletin(String(bulletinSelection.id)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bulletinSelection])
+
+  const onDeleteSavedBulletin = async () => {
+    const selected = savedBulletins.find((item) => String(item.id) === savedBulletinId)
+    if (!selected || !window.confirm(`¿Eliminar el boletín "${selected.titulo}"?`)) return
+    try {
+      await bulletinRequest(`/api/hydro-bulletins/${selected.id}`, { method: 'DELETE' })
+      if (hydrometeorology?.format === 'manual') setHydrometeorology(null)
+      setSavedBulletinId('')
+      loadSavedBulletins()
+    } catch (err) {
+      setSavedBulletinsStatus(`No se pudo eliminar el boletín: ${err.message}`)
+    }
   }
 
   const onComparisonPdfFile = async (event) => {
@@ -2792,6 +2848,7 @@ function App({ user = null }) {
           {tipo === 'lluvias' && (
             <fieldset className="report-type-selector">
               <legend>¿Qué reporte desea generar?</legend>
+              {allowedScopes.national && (
               <label className={reportOutputType === 'sitrep' ? 'report-type-option selected' : 'report-type-option'}>
                 <input
                   type="radio"
@@ -2802,6 +2859,8 @@ function App({ user = null }) {
                 />
                 <span>SITREP nacional</span>
               </label>
+              )}
+              {allowedScopes.provincial && (
               <label className={reportOutputType === 'sitrep-provincial' ? 'report-type-option selected' : 'report-type-option'}>
                 <input
                   type="radio"
@@ -2816,6 +2875,7 @@ function App({ user = null }) {
                 />
                 <span>SITREP provincial</span>
               </label>
+              )}
               <label className={isComparison ? 'report-type-option selected' : 'report-type-option'}>
                 <input
                   type="radio"
@@ -2857,15 +2917,6 @@ function App({ user = null }) {
                   />
                   <span>Reporte por horas</span>
                 </label>
-              )}
-              {isSitrep && tipo === 'lluvias' && (
-                <button
-                  type="button"
-                  className={hydrometeorology?.format === 'manual' ? 'hydro-editor-open ready' : 'hydro-editor-open'}
-                  onClick={() => setShowHydroEditor(true)}
-                >
-                  {hydrometeorology?.format === 'manual' ? '✔ Boletín INAMHI (manual)' : '✎ Ingresar boletín INAMHI'}
-                </button>
               )}
             </fieldset>
           )}
@@ -2935,8 +2986,8 @@ function App({ user = null }) {
                         setSelectedProvinces([])
                       }}
                     >
-                      <option value="national">Nacional</option>
-                      <option value="provincial">Provincial</option>
+                      {allowedScopes.national && <option value="national">Nacional</option>}
+                      {allowedScopes.provincial && <option value="provincial">Provincial</option>}
                     </select>
                   </label>
                 </div>
@@ -2990,8 +3041,8 @@ function App({ user = null }) {
                         if (nextType !== 'lluvias') setReportOutputType('sitrep')
                       }}>
                         <option value="lluvias">Eventos por lluvias</option>
-                        <option value="noLluvias">Eventos no por lluvias</option>
-                        <option value="incendios">Eventos por incendios forestales</option>
+                        {allowedScopes.national && <option value="noLluvias">Eventos no por lluvias</option>}
+                        {allowedScopes.national && <option value="incendios">Eventos por incendios forestales</option>}
                       </select>
                     </label>
                   )}
@@ -3096,7 +3147,9 @@ function App({ user = null }) {
             </div>
           )}
 
-          {tipo === 'lluvias' && isSitrep && (
+          {/* Carga del PDF del INAMHI: oculta mientras se usa el boletín ingresado a mano.
+              Para volver a mostrarla, poner SHOW_HYDRO_PDF_UPLOAD en true. */}
+          {SHOW_HYDRO_PDF_UPLOAD && tipo === 'lluvias' && isSitrep && (
             <label className="hydrometeorology-upload">
               Boletín hidrometeorológico del INAMHI
               <input type="file" accept="application/pdf,.pdf" onChange={onHydrometeorologyFile} disabled={hydrometeorologyLoading} />
@@ -3108,6 +3161,24 @@ function App({ user = null }) {
                     : hydrometeorologyFile || 'Ningún archivo seleccionado'}
               </span>
             </label>
+          )}
+
+          {tipo === 'lluvias' && isSitrep && isAdmin && (
+            <div className="saved-bulletin-picker">
+              <label>
+                Boletín hidrometeorológico del INAMHI
+                <select value={savedBulletinId} onChange={(event) => onSelectSavedBulletin(event.target.value)}>
+                  <option value="">— No usar un boletín guardado —</option>
+                  {savedBulletins.map((item) => (
+                    <option key={item.id} value={String(item.id)}>
+                      {[item.titulo, item.amenaza, item.vigencia].filter(Boolean).join(' · ')} ({new Date(item.creado_en).toLocaleString('es-EC', { dateStyle: 'short', timeStyle: 'short' })})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className="secondary" onClick={onDeleteSavedBulletin} disabled={!savedBulletinId}>Eliminar</button>
+              {savedBulletinsStatus && <small className="file-status">{savedBulletinsStatus}</small>}
+            </div>
           )}
 
           {isComparison && (
@@ -3354,7 +3425,9 @@ function App({ user = null }) {
                 {hydrometeorology && (
                   <>
                     <div className="block-title pt-4">2. Situación Hidrometeorológica actual</div>
-                    {hydrometeorology.type === 'warning' ? (
+                    {hydrometeorology.format === 'manual' && hydrometeorology.manual ? (
+                      <ManualBulletinPreview data={hydrometeorology} />
+                    ) : hydrometeorology.type === 'warning' ? (
                       <div className="hydrometeorology-layout warning-layout">
                         <div className="hydrometeorology-map">
                           <img src={hydrometeorology.mapImage} alt="Mapa de amenaza meteorológica extraído del boletín" />
@@ -3367,7 +3440,6 @@ function App({ user = null }) {
                             <img className="hydrometeorology-detail" src={hydrometeorology.detailImage} alt="Posibles afectaciones y zonas afectadas extraídas de la advertencia" />
                           ) : (
                             <div className="hydrometeorology-text">
-                              {hydrometeorology.title && <p><strong>{hydrometeorology.title}</strong></p>}
                               {hydrometeorology.text.split(/\n\s*\n/).map((paragraph, index) => <p key={`hydro-${index}`}>{paragraph}</p>)}
                             </div>
                           )}
@@ -4100,15 +4172,6 @@ function App({ user = null }) {
               </div>
             )}
           </section>
-        )}
-
-        {showHydroEditor && (
-          <HydroBulletinEditor
-            initialValue={manualBulletin || EMPTY_MANUAL_BULLETIN}
-            onSave={onSaveManualBulletin}
-            onClear={onClearManualBulletin}
-            onClose={() => setShowHydroEditor(false)}
-          />
         )}
 
         {showWhatsAppModal && (

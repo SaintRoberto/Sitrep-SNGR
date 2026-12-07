@@ -45,6 +45,7 @@ import {
 import { aggregateRoadCategories, isUndefinedRoadCategory, roadColumnLayout, roadKilometersTotal } from './roadCategorySummary.js'
 import { PATRIMONY_ICON, PATRIMONY_LABEL, patrimonyTotal } from './patrimony.js'
 import { sitrepFileName } from './sitrepFileName.js'
+import { manualHeaderLines } from './manualHydroBulletin.js'
 
 const COLORS = {
   navy: '1F3C69',
@@ -1230,8 +1231,57 @@ function importantPointsLead(level) {
   })
 }
 
+// Boletín del INAMHI ingresado a mano: diagramación "boletín para SITREP 2026-2027".
+function manualHydrometeorologyContent(data) {
+  const manual = data.manual
+  const size = 17
+  const header = manualHeaderLines(manual).map((line, index) => new Paragraph({
+    children: [
+      ...(index === 0 ? [new TextRun({ text: '● ', font: FONT, size: 26, color: manual.alertHex.slice(1) })] : []),
+      textRun(line, false, { size: 18 }),
+    ],
+    spacing: { before: 0, after: 90 },
+    keepNext: true,
+  }))
+  const right = [
+    ...manual.paragraphs.map((paragraph) => paragraphFromSegments([{ text: paragraph, bold: false, size }], { after: 90, line: 240 })),
+  ]
+  if (manual.zones.length) {
+    right.push(paragraphFromSegments([{ text: 'ZONAS AFECTADAS:', bold: false, size }], { alignment: AlignmentType.LEFT, after: 70, line: 240 }))
+    manual.zones.forEach((zone) => right.push(paragraphFromSegments([{ text: zone, bold: false, size }], { bullet: true, after: 40, line: 240 })))
+  }
+  // Cuadro "Cantidad estimada de precipitación diaria": imagen pegada.
+  if (data.tableImage) {
+    right.push(new Paragraph({
+      children: [new ImageRun({ type: 'png', data: data.tableImage, transformation: fittedImageSize(data.tableAspectRatio, 300, 220) })],
+      alignment: AlignmentType.CENTER,
+      spacing: { before: 60, after: 0 },
+    }))
+  }
+  const mapWidthDxa = 4550
+  const mapSize = fittedImageSize(data.mapAspectRatio, 290, 430)
+  const left = data.mapImage
+    ? [new Paragraph({ children: [new ImageRun({ type: 'png', data: data.mapImage, transformation: mapSize })], alignment: AlignmentType.CENTER, spacing: { before: 0, after: 0 } })]
+    : [new Paragraph({ children: [] })]
+  const layout = new Table({
+    rows: [new TableRow({
+      cantSplit: true,
+      children: [
+        new TableCell({ children: left, width: { size: mapWidthDxa, type: WidthType.DXA }, verticalAlign: VerticalAlign.TOP, margins: { top: 0, bottom: 0, left: 0, right: 120 }, borders: BORDERLESS }),
+        new TableCell({ children: right, width: { size: CONTENT_WIDTH_DXA - mapWidthDxa, type: WidthType.DXA }, verticalAlign: VerticalAlign.TOP, margins: { top: 0, bottom: 0, left: 120, right: 0 }, borders: BORDERLESS }),
+      ],
+    })],
+    width: { size: CONTENT_WIDTH_DXA, type: WidthType.DXA },
+    columnWidths: [mapWidthDxa, CONTENT_WIDTH_DXA - mapWidthDxa],
+    layout: TableLayoutType.FIXED,
+    borders: BORDERLESS,
+  })
+  return [sectionTitle('2', 'Situación Hidrometeorológica actual'), ...header, layout]
+}
+
 function hydrometeorologyContent(data) {
   if (!data?.text && !data?.detailImage) return []
+  if (data.format === 'manual' && data.manual) return manualHydrometeorologyContent(data)
   const title = sectionTitle('2', 'Situación Hidrometeorológica actual')
 
   if (data.type === 'forecast') {

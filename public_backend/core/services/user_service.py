@@ -7,7 +7,7 @@ from ..extensions import get_auth_db_connection
 
 
 USER_FIELDS = """
-    id, nombre, apellido, nombre_usuario, correo, rol, activo,
+    id, nombre, apellido, nombre_usuario, correo, rol, tipo_usuario, activo,
     debe_cambiar_password, token_version, creado_en, actualizado_en
 """
 
@@ -35,12 +35,19 @@ def initialize_auth_database(config=None):
                     correo VARCHAR(255) NOT NULL,
                     rol VARCHAR(20) NOT NULL DEFAULT 'usuario'
                         CHECK (rol IN ('administrador', 'usuario')),
+                    tipo_usuario VARCHAR(20) NOT NULL DEFAULT 'nacional'
+                        CHECK (tipo_usuario IN ('nacional', 'provincial')),
                     activo BOOLEAN NOT NULL DEFAULT TRUE,
                     debe_cambiar_password BOOLEAN NOT NULL DEFAULT FALSE,
                     token_version INTEGER NOT NULL DEFAULT 0,
                     creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
+            """)
+            # Bases creadas antes del campo: los usuarios existentes quedan como nacionales.
+            cursor.execute("""
+                ALTER TABLE users ADD COLUMN IF NOT EXISTS tipo_usuario VARCHAR(20) NOT NULL DEFAULT 'nacional'
+                    CHECK (tipo_usuario IN ('nacional', 'provincial'))
             """)
             cursor.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS users_nombre_usuario_lower_uq
@@ -106,7 +113,7 @@ def get_user_auth_state(user_id):
     with get_auth_db_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute("""
-                SELECT id, nombre, apellido, nombre_usuario, correo, rol, activo,
+                SELECT id, nombre, apellido, nombre_usuario, correo, rol, tipo_usuario, activo,
                        debe_cambiar_password, token_version
                 FROM users WHERE id = %s
             """, (user_id,))
@@ -121,13 +128,14 @@ def create_user(data):
             cursor.execute(f"""
                 INSERT INTO users (
                     nombre, apellido, nombre_usuario, password_hash, correo,
-                    rol, activo, debe_cambiar_password
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, TRUE)
+                    rol, tipo_usuario, activo, debe_cambiar_password
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, TRUE)
                 RETURNING {USER_FIELDS}
             """, (
                 data["nombre"], data["apellido"], data["nombre_usuario"],
                 generate_password_hash(password), data["correo"].lower(),
-                data.get("rol", "usuario"), bool(data.get("activo", True)),
+                data.get("rol", "usuario"), data.get("tipo_usuario", "nacional"),
+                bool(data.get("activo", True)),
             ))
             return dict(cursor.fetchone()), password
 
@@ -136,7 +144,7 @@ def update_user(user_id, data):
     allowed = {
         "nombre": "nombre", "apellido": "apellido",
         "nombre_usuario": "nombre_usuario", "correo": "correo",
-        "rol": "rol", "activo": "activo",
+        "rol": "rol", "tipo_usuario": "tipo_usuario", "activo": "activo",
     }
     assignments = []
     values = []

@@ -7,9 +7,10 @@ import { buildMunicipalCoeSummary, uniqueActiveCoeRows } from './coeConfig.js'
 import { implementedShelterCount, shelterLocationText } from './shelterText.js'
 import { declarationBlocks } from './declarationText.js'
 import { reconcileRoadKilometers } from './roadCategorySummary.js'
-import { buildProvinceImpactMap, ECUADOR_PROVINCES, impactColor, impactLegend, provinceImpactValue, provincePathData, shortProvinceLabel } from './impactMap.js'
+import { buildProvinceImpactMap, ECUADOR_PROVINCES, impactColor, impactLegend, provinceChartLabel, provinceImpactValue, provincePathData, shortProvinceLabel } from './impactMap.js'
 import { buildCantonImpactMap, cantonImpactValue, cantonLabelPoint, cantonMapBounds, cantonPathData, cantonProjection, provinceCantons } from './cantonImpactMap.js'
 import { sitrepFileName } from './sitrepFileName.js'
+import { manualHeaderLines } from './manualHydroBulletin.js'
 
 const C = { navy: '1F3C69', dark: '092A5B', blue: '3167B0', pale: 'DDE6F4', orange: 'F17121', red: 'EC1822', gray: '6C7582', white: 'FFFFFF', black: '141920', line: 'CDD6E2' }
 const NONE = Object.fromEntries(['top', 'bottom', 'left', 'right', 'insideHorizontal', 'insideVertical'].map((side) => [side, { style: BorderStyle.NONE, size: 0, color: C.white }]))
@@ -66,22 +67,14 @@ async function canvasPng(width, height, draw) {
   return new Uint8Array(await blob.arrayBuffer())
 }
 function chartFont(context, size, bold = false, color = '#475569') { context.font = `${bold ? '700' : '400'} ${size}px "Arial Narrow", Arial, sans-serif`; context.fillStyle = color }
-async function generateFooterLandscape() {
-  return canvasPng(1000, 105, (ctx) => {
-    const main = [[10, 79], [42, 77], [58, 48], [91, 31], [130, 37], [166, 69], [220, 76], [270, 76], [304, 64], [332, 76], [405, 78], [447, 72], [492, 80], [548, 80], [567, 43], [603, 40], [641, 79], [728, 79], [770, 72], [825, 78], [875, 66], [956, 69]]
-    const details = [[[34, 77], [41, 49], [58, 34], [79, 42]], [[214, 76], [234, 50], [252, 52], [267, 75]], [[548, 44], [568, 25], [591, 31], [612, 55]], [[828, 77], [843, 34], [870, 16], [897, 29], [909, 67]], [[870, 16], [878, 4], [897, 0], [917, 8], [927, 21]]]
-    ctx.strokeStyle = '#4b4b4b'; ctx.lineWidth = 2.2; ctx.lineJoin = 'round'; ctx.lineCap = 'round'
-    ;[main, ...details].forEach((points) => { ctx.beginPath(); points.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke() })
-  })
-}
-function infographicFooter(landscape) {
+function infographicFooter() {
   const topBorder = { ...NONE, top: { style: BorderStyle.SINGLE, size: 14, color: 'C45110' } }
   const footerCell = (children, width) => cell(children, { width, margin: 30, borders: topBorder, verticalAlign: VerticalAlign.TOP })
   const footerParagraph = (children, after = 0) => new Paragraph({ spacing: { after, line: 140 }, children })
   return new Footer({ children: [table([[
     footerCell([footerParagraph([run('Producto elaborado por:', { bold: true, color: C.navy, size: 15 })], 8), footerParagraph([run('Dirección de Monitoreo de Eventos Adversos', { bold: true, color: C.navy, size: 15 })])], 3500),
     footerCell([footerParagraph([run('Para acceder a todos los informes de situación e infografías generadas por la SNGR visite', { color: C.navy, size: 11 })], 2), footerParagraph([run('el siguiente enlace:', { color: C.navy, size: 11 })], 2), footerParagraph([run('https://www.gestionderiesgos.gob.ec/informes-de-situacion-actual-por-eventos-adversos-ecuador/', { color: C.blue, size: 10 })])], 6500),
-    footerCell([image(landscape, 390, 28)], 6000),
+    footerCell([new Paragraph({ children: [] })], 6000),
   ]], [3500, 6500, 6000])] })
 }
 async function generateImpactMap(options) {
@@ -128,9 +121,9 @@ async function generateEventDonut(rows) {
   })
 }
 async function generateProvinceChart(items) {
-  return canvasPng(2000, 720, (ctx) => {
-    const rows = items.map((row) => ({ label: String(row?.Provincia || ''), people: n(row?.ImpactadasPersonas), events: n(row?.NumeroEventos) })).filter((row) => row.label && (row.people || row.events)).sort((a, b) => b.people - a.people || b.events - a.events); if (!rows.length) return
-    const box = { x: 125, y: 38, width: 1750, height: 390 }; const maxPeople = Math.max(1, ...rows.map((row) => row.people)); const maxEvents = Math.max(1, ...rows.map((row) => row.events)); const slot = box.width / rows.length
+  return canvasPng(2250, 892, (ctx) => {
+    const rows = items.map((row) => ({ label: provinceChartLabel(row?.Provincia), people: n(row?.ImpactadasPersonas), events: n(row?.NumeroEventos) })).filter((row) => row.label && (row.people || row.events)).sort((a, b) => b.people - a.people || b.events - a.events); if (!rows.length) return
+    const box = { x: 125, y: 38, width: 2000, height: 620 }; const maxPeople = Math.max(1, ...rows.map((row) => row.people)); const maxEvents = Math.max(1, ...rows.map((row) => row.events)); const slot = box.width / rows.length
     for (let i = 0; i <= 4; i += 1) {
       const y = box.y + box.height - i * box.height / 4
       ctx.strokeStyle = '#d9e1eb'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(box.x, y); ctx.lineTo(box.x + box.width, y); ctx.stroke()
@@ -157,8 +150,8 @@ async function generateProvinceChart(items) {
       if (eventLabel && Math.abs(labelY - eventLabel.y) < 30) labelY = eventLabel.y + 32
       ctx.fillStyle = '#fbe9dd'; ctx.fillRect(x - labelWidth / 2, labelY - 22, labelWidth, 30); chartFont(ctx, 19, true, '#9a4b22'); ctx.textAlign = 'center'; ctx.fillText(peopleLabel, x, labelY)
     })
-    ctx.fillStyle = '#4778c4'; ctx.fillRect(610, 670, 54, 25); chartFont(ctx, 23, false, '#536176'); ctx.textAlign = 'left'; ctx.fillText('Nro. de eventos', 684, 691)
-    ctx.strokeStyle = '#f26b1d'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(1160, 682); ctx.lineTo(1220, 682); ctx.stroke(); ctx.fillStyle = '#f26b1d'; ctx.beginPath(); ctx.arc(1190, 682, 8, 0, Math.PI * 2); ctx.fill(); chartFont(ctx, 23, false, '#536176'); ctx.fillText('Personas impactadas', 1240, 691)
+    ctx.fillStyle = '#4778c4'; ctx.fillRect(735, 846, 54, 25); chartFont(ctx, 23, false, '#536176'); ctx.textAlign = 'left'; ctx.fillText('Nro. de eventos', 809, 867)
+    ctx.strokeStyle = '#f26b1d'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(1285, 858); ctx.lineTo(1345, 858); ctx.stroke(); ctx.fillStyle = '#f26b1d'; ctx.beginPath(); ctx.arc(1315, 858, 8, 0, Math.PI * 2); ctx.fill(); chartFont(ctx, 23, false, '#536176'); ctx.fillText('Personas impactadas', 1365, 867)
   })
 }
 function assistanceSeries(items) { const excluded = new Set(['ProvinciaID', 'Provincia', 'Provincias', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes']); const totals = new Map(); items.forEach((row) => Object.entries(row || {}).forEach(([key, value]) => { if (!excluded.has(key) && n(value) > 0) totals.set(key, (totals.get(key) || 0) + n(value)) })); return [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12) }
@@ -226,7 +219,10 @@ function provinceTable(options) {
     return cell([p([run(value, { bold: ri === 0 || isTotal, color: isTotal ? C.white : C.black, size: 10 })], { align: ri === 0 || ci ? AlignmentType.CENTER : AlignmentType.LEFT })], { width: widths[ci], fill, margin: 12 })
   })), widths)
 }
-function hydro(options) {
+// Tamaño de letra (medios puntos) del texto de la situación meteorológica.
+const HYDRO_TEXT_SIZE = 18
+function hydro(options, width) {
+  const mapWidth = 1700
   const data = options.hydrometeorology; if (!data) return [p([run('No se adjuntó boletín hidrometeorológico.', { color: C.gray })])]
   const images = data.type === 'forecast'
     ? [
@@ -243,30 +239,55 @@ function hydro(options) {
   if (blocks.length === 1) blocks = rawText.split(/(?<=\.)\s+(?=(?:Entre|Adicional(?:mente)?|Durante|Desde|Para|En la región)\b)/i).map((value) => value.trim()).filter(Boolean)
   const descriptions = blocks.map((value) => p([run(value, { size: 16 })], { after: 90 }))
   if (!images.length) return descriptions
+  if (data.format === 'manual' && data.manual) {
+    // Boletín ingresado a mano: el texto reemplaza a las capturas de la advertencia,
+    // en dos columnas (encabezado y párrafos | zonas afectadas) con el mapa a la derecha.
+    const manual = data.manual
+    const firstColumn = [
+      ...manualHeaderLines(manual).map((line, index) => p([
+        ...(index === 0 ? [new TextRun({ text: '● ', font: 'Barlow Condensed', size: HYDRO_TEXT_SIZE + 4, color: manual.alertHex.slice(1) })] : []),
+        run(line, { bold: true, size: HYDRO_TEXT_SIZE }),
+      ], { after: 20 })),
+      ...manual.paragraphs.map((paragraph) => p([run(paragraph, { size: HYDRO_TEXT_SIZE })], { align: AlignmentType.JUSTIFIED, before: 30, after: 20 })),
+    ]
+    const secondColumn = manual.zones.length
+      ? [
+          p([run('ZONAS AFECTADAS:', { bold: true, color: C.orange, size: HYDRO_TEXT_SIZE })], { after: 20 }),
+          ...manual.zones.map((zone) => p([run(`• ${zone}`, { size: HYDRO_TEXT_SIZE })], { align: AlignmentType.JUSTIFIED, after: 20 })),
+        ]
+      : [p('')]
+    const columnWidth = Math.floor((width - mapWidth) / 2)
+    const mapSize = fittedImageSize(images[0].aspectRatio, Math.floor(mapWidth / 15) - 6, 160)
+    return [table([[
+      cell(firstColumn, { width: columnWidth, margin: 70, verticalAlign: VerticalAlign.TOP }),
+      cell(secondColumn, { width: columnWidth, margin: 70, verticalAlign: VerticalAlign.TOP }),
+      cell([image(images[0].value, mapSize.width, mapSize.height)], { width: width - columnWidth * 2, margin: 20, verticalAlign: VerticalAlign.TOP }),
+    ]], [columnWidth, columnWidth, width - columnWidth * 2])]
+  }
   if (data.type !== 'forecast' && !String(data.detailText || '').trim() && (data.detailParts?.length || data.detailImage)) {
     // Advertencia gráfica sin capa de texto: recorte de la página 2 (igual que en el SITREP),
     // con "¿Qué puede pasar?" y "Zonas afectadas" lado a lado junto al mapa.
     const parts = data.detailParts?.length
       ? data.detailParts
       : [{ image: data.detailImage, aspectRatio: data.detailAspectRatio }]
-    const partWidth = Math.floor(7350 / parts.length)
+    const partWidth = Math.floor((width - mapWidth) / parts.length)
     const partCells = parts.map((part) => {
       const size = fittedImageSize(part.aspectRatio, Math.floor(partWidth / 15) - 8, 125)
       return cell([image(part.image, size.width, size.height)], { width: partWidth, margin: 20, verticalAlign: VerticalAlign.TOP })
     })
-    const mapSize = fittedImageSize(images[0].aspectRatio, 130, 125)
-    const mapWidth = 9400 - partWidth * parts.length
-    return [table([[...partCells, cell([image(images[0].value, mapSize.width, mapSize.height)], { width: mapWidth, margin: 20, verticalAlign: VerticalAlign.TOP })]], [...parts.map(() => partWidth), mapWidth])]
+    const mapSize = fittedImageSize(images[0].aspectRatio, Math.floor(mapWidth / 15) - 6, 125)
+    const mapCellWidth = width - partWidth * parts.length
+    return [table([[...partCells, cell([image(images[0].value, mapSize.width, mapSize.height)], { width: mapCellWidth, margin: 20, verticalAlign: VerticalAlign.TOP })]], [...parts.map(() => partWidth), mapCellWidth])]
   }
   if (data.type !== 'forecast') {
-    const size = fittedImageSize(images[0].aspectRatio, 145, 122)
-    return [table([[cell(descriptions, { width: 7350, margin: 60, verticalAlign: VerticalAlign.TOP }), cell([image(images[0].value, size.width, size.height)], { width: 2050, margin: 20, verticalAlign: VerticalAlign.TOP })]], [7350, 2050])]
+    const size = fittedImageSize(images[0].aspectRatio, Math.floor(mapWidth / 15) - 6, 122)
+    return [table([[cell(descriptions, { width: width - mapWidth, margin: 60, verticalAlign: VerticalAlign.TOP }), cell([image(images[0].value, size.width, size.height)], { width: mapWidth, margin: 20, verticalAlign: VerticalAlign.TOP })]], [width - mapWidth, mapWidth])]
   }
   const forecastImages = images.slice(0, 4)
-  const baseWidth = Math.floor(9400 / forecastImages.length)
-  const widths = forecastImages.map((_item, index) => baseWidth + (index === forecastImages.length - 1 ? 9400 - baseWidth * forecastImages.length : 0))
+  const baseWidth = Math.floor(width / forecastImages.length)
+  const widths = forecastImages.map((_item, index) => baseWidth + (index === forecastImages.length - 1 ? width - baseWidth * forecastImages.length : 0))
   const cells = forecastImages.map((item, index) => {
-    const size = fittedImageSize(item.aspectRatio, 132, 105)
+    const size = fittedImageSize(item.aspectRatio, Math.floor(widths[index] / 15) - 8, 105)
     return cell([
       p([run(item.label, { bold: true, color: C.navy, size: 11 })], { align: AlignmentType.CENTER, after: 35 }),
       image(item.value, size.width, size.height),
@@ -282,7 +303,7 @@ function shelterMetric(value, label, icon, width, extra = []) { return cell([ima
 function pageOne(options, g, assets) {
   const left = cell([...primaryMetrics(options, assets), table([[cell([image(g.map, 410, 300)], { width: 6400, margin: 0 })]], [6400])], { width: 6400, margin: 20, verticalAlign: VerticalAlign.TOP })
   const right = cell([secondaryMetrics(options, assets), table([[section('CANTIDAD DE EVENTOS ADVERSOS POR LLUVIAS', [image(g.donut, 295, 242)], 4500), section('DETALLE DE AFECTACIONES A NIVEL PROVINCIAL', [provinceTable(options)], 5000)]], [4500, 5000])], { width: 9600, margin: 20, verticalAlign: VerticalAlign.TOP })
-  return [header(options, 1, assets), ...narrative(options), table([[left, right]], [6400, 9600]), table([[section('NÚMERO DE EVENTOS VS PERSONAS IMPACTADAS POR PROVINCIA', [image(g.province, 426, 154)], 6400), section('SITUACIÓN METEOROLÓGICA', hydro(options), 9600)]], [6400, 9600])]
+  return [header(options, 1, assets), ...narrative(options), table([[left, right]], [6400, 9600]), table([[section('NÚMERO DE EVENTOS VS PERSONAS IMPACTADAS POR PROVINCIA', [image(g.province, 480, 190)], 7200), section('SITUACIÓN METEOROLÓGICA', hydro(options, 8600), 8800)]], [7200, 8800])]
 }
 function pageTwo(options, g, assets) {
   const sngr = sum(options.asistenciaItems, 'Total Bienes'); const system = sum(options.asistenciaSNDGIRDItems, 'Total Bienes'); const national = uniqueActiveCoeRows(options.nationalCoeItems, ['TipoCOE']); const provincial = uniqueActiveCoeRows(options.provincialCoeItems, ['Provincia']); const municipal = buildMunicipalCoeSummary(options.municipalCoeItems); const parish = uniqueActiveCoeRows(options.parishCoeItems, ['Provincia', 'Canton', 'Parroquia'])
@@ -319,9 +340,9 @@ export async function buildInfographicWord(options = {}) {
   const data = { items: [], tipoLluviasItems: [], asistenciaItems: [], asistenciaSNDGIRDItems: [], alojamientosItems: [], nationalCoeItems: [], provincialCoeItems: [], municipalCoeItems: [], parishCoeItems: [], alertDeclarations: [], emergencyDeclarations: [], ...options }
   // El SITREP manda: km de vías unificados con los metros, igual que en el SITREP.
   data.items = reconcileRoadKilometers(data.items || [])
-  const [assets, map, donut, province, sngr, system, footerLandscape] = await Promise.all([loadAssets(), generateImpactMap(data), generateEventDonut(data.tipoLluviasItems), generateProvinceChart(data.items), generateAssistanceChart(data.asistenciaItems, '#f17121'), generateAssistanceChart(data.asistenciaSNDGIRDItems, '#559ad3'), generateFooterLandscape()]); const g = { map, donut, province, sngr, system }
+  const [assets, map, donut, province, sngr, system] = await Promise.all([loadAssets(), generateImpactMap(data), generateEventDonut(data.tipoLluviasItems), generateProvinceChart(data.items), generateAssistanceChart(data.asistenciaItems, '#f17121'), generateAssistanceChart(data.asistenciaSNDGIRDItems, '#559ad3')]); const g = { map, donut, province, sngr, system }
   const page = { size: { width: 16838, height: 11906 }, margin: { top: 120, right: 180, bottom: 240, left: 180, header: 0, footer: 50, gutter: 0 } }
-  const footer = infographicFooter(footerLandscape)
+  const footer = infographicFooter()
   const pageBreak = new Paragraph({ spacing: { before: 0, after: 0, line: 1 }, children: [new PageBreak()] })
   const endMarker = new Paragraph({ spacing: { before: 0, after: 0, line: 1 }, children: [new TextRun({ text: '', size: 2 })] })
   return new Document({ creator: 'Secretaría Nacional de Gestión de Riesgos', title: 'Infografía SITREP de lluvias editable', description: 'Infografía editable; mapas y gráficas se conservan como imágenes.', sections: [{ properties: { page }, footers: { default: footer }, children: [...pageOne(data, g, assets), pageBreak, ...pageTwo(data, g, assets), endMarker] }] })

@@ -15,7 +15,9 @@ from core.config import Config
 from core.extensions import init_auth_db, init_db
 from core.routes.auth import auth_bp
 from core.routes.google_drive import google_drive_bp
+from core.routes.hydro_bulletins import hydro_bulletins_bp
 from core.routes.public import public_bp
+from core.services.hydro_bulletin_service import initialize_hydro_bulletin_table
 from core.services.user_service import get_user_auth_state, initialize_auth_database
 from core.utils.auth import decode_token
 
@@ -70,6 +72,7 @@ def create_app() -> Flask:
     app.register_blueprint(public_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(google_drive_bp)
+    app.register_blueprint(hydro_bulletins_bp)
     register_error_handlers(app)
     register_public_rate_limit(app)
     register_auth_hook(app)
@@ -79,6 +82,10 @@ def create_app() -> Flask:
         initialize_auth_database(app.config)
     except Exception as error:
         app.logger.warning("Authentication database initialization skipped: %s", error)
+    try:
+        initialize_hydro_bulletin_table()
+    except Exception as error:
+        app.logger.warning("INAMHI bulletin table initialization skipped: %s", error)
     return app
 
 

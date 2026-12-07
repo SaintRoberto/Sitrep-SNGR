@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState } from 'react'
 import App from './App.jsx'
 import logo from './assets/LOGOECUADOR.png'
 import { AUTH_TOKEN_KEY, authRequest } from './authApi.js'
+import HydroBulletinPage from './HydroBulletinPage.jsx'
 import { ECUADOR_PROVINCES } from './utils/impactMap.js'
 import { generateAndUploadSitrepBatch } from './utils/batchSitrepGenerator.js'
 import './auth.css'
 
 const EMPTY_USER = {
-  nombre: '', apellido: '', nombre_usuario: '', correo: '', rol: 'usuario', activo: true, password: '',
+  nombre: '', apellido: '', nombre_usuario: '', correo: '', rol: 'usuario', tipo_usuario: 'nacional', activo: true, password: '',
 }
 
 const padDatePart = (value) => String(value).padStart(2, '0')
@@ -218,8 +219,8 @@ function UserAdmin({ token, currentUser }) {
       {temporaryPassword && <div className="temporary-password users-page-alert"><span>Contraseña temporal</span><strong>{temporaryPassword}</strong><button type="button" onClick={() => navigator.clipboard.writeText(temporaryPassword)}>Copiar</button><p>Guárdela ahora: solo se mostrará una vez.</p></div>}
       <section className="users-table-card">
         {loading ? <div className="users-empty">Cargando usuarios…</div> : (
-          <div className="users-table-wrap"><table className="users-table"><thead><tr><th>Usuario</th><th>Nombre</th><th>Correo</th><th>Rol</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>
-            {users.map((user) => <tr key={user.id}><td><strong>{user.nombre_usuario}</strong>{user.debe_cambiar_password && <small>Cambio de clave pendiente</small>}</td><td>{user.nombre} {user.apellido}</td><td>{user.correo}</td><td><span className={`role-badge role-${user.rol}`}>{user.rol}</span></td><td><span className={`status-badge ${user.activo ? 'status-active' : 'status-inactive'}`}>{user.activo ? 'Activo' : 'Inactivo'}</span></td><td><div className="user-actions"><button onClick={() => edit(user)}>Editar</button><button onClick={() => resetPassword(user)}>Resetear clave</button><button className="danger" disabled={user.id === currentUser.id} onClick={() => remove(user)}>Eliminar</button></div></td></tr>)}
+          <div className="users-table-wrap"><table className="users-table"><thead><tr><th>Usuario</th><th>Nombre</th><th>Correo</th><th>Rol</th><th>Tipo</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>
+            {users.map((user) => <tr key={user.id}><td><strong>{user.nombre_usuario}</strong>{user.debe_cambiar_password && <small>Cambio de clave pendiente</small>}</td><td>{user.nombre} {user.apellido}</td><td>{user.correo}</td><td><span className={`role-badge role-${user.rol}`}>{user.rol}</span></td><td>{user.tipo_usuario === 'provincial' ? 'Provincial' : 'Nacional'}</td><td><span className={`status-badge ${user.activo ? 'status-active' : 'status-inactive'}`}>{user.activo ? 'Activo' : 'Inactivo'}</span></td><td><div className="user-actions"><button onClick={() => edit(user)}>Editar</button><button onClick={() => resetPassword(user)}>Resetear clave</button><button className="danger" disabled={user.id === currentUser.id} onClick={() => remove(user)}>Eliminar</button></div></td></tr>)}
           </tbody></table></div>
         )}
       </section>
@@ -233,6 +234,7 @@ function UserAdmin({ token, currentUser }) {
               <label>Nombre de usuario<input value={form.nombre_usuario} onChange={(event) => setForm({ ...form, nombre_usuario: event.target.value })} minLength="3" required /></label>
               <label>Correo<input type="email" value={form.correo} onChange={(event) => setForm({ ...form, correo: event.target.value })} required /></label>
               <label>Rol<select value={form.rol} onChange={(event) => setForm({ ...form, rol: event.target.value })}><option value="usuario">Usuario</option><option value="administrador">Administrador</option></select></label>
+              <label>Tipo de usuario<select value={form.tipo_usuario || 'nacional'} onChange={(event) => setForm({ ...form, tipo_usuario: event.target.value })}><option value="nacional">Nacional (SITREP nacional y provincial)</option><option value="provincial">Provincial (solo SITREP provincial)</option></select></label>
               {!editingId && <label>Contraseña temporal <span>(opcional)</span><input type="password" minLength="8" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder="Se generará automáticamente" /></label>}
               <label className="user-active-field"><input type="checkbox" checked={form.activo} onChange={(event) => setForm({ ...form, activo: event.target.checked })} /> Usuario activo</label>
               {error && <div className="auth-alert auth-alert-error user-modal-error">{error}</div>}
@@ -391,6 +393,7 @@ export default function AuthApp() {
   const [user, setUser] = useState(null)
   const [checking, setChecking] = useState(Boolean(token))
   const [view, setView] = useState(() => new URLSearchParams(window.location.search).has('google_drive') ? 'drive' : 'reports')
+  const [bulletinSelection, setBulletinSelection] = useState(null)
 
   const logout = useCallback(() => {
     localStorage.removeItem(AUTH_TOKEN_KEY); setToken(''); setUser(null); setView('reports')
@@ -408,8 +411,20 @@ export default function AuthApp() {
   if (user.debe_cambiar_password) return <ChangePasswordPage token={token} onChanged={acceptSession} onLogout={logout} />
   return (
     <div className="authenticated-shell">
-      <header className="session-bar"><button className="session-brand" onClick={() => setView('reports')}>SITREP <span>Automate</span></button><nav><button className={view === 'reports' ? 'active' : ''} onClick={() => setView('reports')}>Reportes</button>{user.rol === 'administrador' && <><button className={view === 'drive' ? 'active' : ''} onClick={() => setView('drive')}>Generación automática</button><button className={view === 'users' ? 'active' : ''} onClick={() => setView('users')}>Administrar usuarios</button></>}</nav><div className="session-user"><div><strong>{user.nombre} {user.apellido}</strong><span>{user.nombre_usuario}</span></div><button onClick={logout}>Cerrar sesión</button></div></header>
-      {view === 'users' && user.rol === 'administrador' ? <UserAdmin token={token} currentUser={user} /> : view === 'drive' && user.rol === 'administrador' ? <DriveAdmin token={token} user={user} /> : <App user={user} />}
+      <header className="session-bar"><button className="session-brand" onClick={() => setView('reports')}>SITREP <span>Automate</span></button><nav><button className={view === 'reports' ? 'active' : ''} onClick={() => setView('reports')}>Reportes</button>{user.rol === 'administrador' && <><button className={view === 'drive' ? 'active' : ''} onClick={() => setView('drive')}>Generación automática</button><button className={view === 'bulletins' ? 'active' : ''} onClick={() => setView('bulletins')}>Boletines INAMHI</button><button className={view === 'users' ? 'active' : ''} onClick={() => setView('users')}>Administrar usuarios</button></>}</nav><div className="session-user"><div><strong>{user.nombre} {user.apellido}</strong><span>{user.nombre_usuario}</span></div><button onClick={logout}>Cerrar sesión</button></div></header>
+      {view === 'users' && user.rol === 'administrador' && <UserAdmin token={token} currentUser={user} />}
+      {view === 'drive' && user.rol === 'administrador' && <DriveAdmin token={token} user={user} />}
+      {view === 'bulletins' && user.rol === 'administrador' && (
+        <HydroBulletinPage
+          token={token}
+          onBack={() => setView('reports')}
+          onSaved={(id) => { setBulletinSelection({ id, at: Date.now() }); setView('reports') }}
+        />
+      )}
+      {/* Reportes queda montado al cambiar de página para no perder la consulta. */}
+      <div hidden={view !== 'reports' && user.rol === 'administrador'}>
+        <App user={user} bulletinSelection={bulletinSelection} />
+      </div>
     </div>
   )
 }

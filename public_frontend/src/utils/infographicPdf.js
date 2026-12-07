@@ -10,6 +10,7 @@ import {
   impactColor,
   impactLegend,
   provinceImpactValue,
+  provinceChartLabel,
   shortProvinceLabel,
 } from './impactMap.js'
 import {
@@ -22,6 +23,7 @@ import {
   provinceCantons,
 } from './cantonImpactMap.js'
 import { sitrepFileName } from './sitrepFileName.js'
+import { manualHeaderLines } from './manualHydroBulletin.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
 
@@ -600,7 +602,7 @@ function renderProvinceTable(doc, items) {
 
 function renderProvinceChart(doc, items) {
   sectionBand(doc, 7, 152, 119, 'Número de eventos vs Personas Impactadas por provincia', true)
-  const rows = items.map((row) => ({ label: String(row?.Provincia || ''), events: n(row?.NumeroEventos), people: n(row?.ImpactadasPersonas) }))
+  const rows = items.map((row) => ({ label: provinceChartLabel(row?.Provincia), events: n(row?.NumeroEventos), people: n(row?.ImpactadasPersonas) }))
     .filter((row) => row.label && (row.events || row.people)).sort((a, b) => b.people - a.people || b.events - a.events)
   if (!rows.length) return
   const x = 11; const y = 161; const width = 111; const height = 17
@@ -670,6 +672,10 @@ function renderHydrometeorology(doc, data) {
   sectionBand(doc, 129, 152, 161, 'Situación meteorológica', true)
   if (!data) {
     font(doc, 'normal', FONT_SIZE.text14px, COLORS.gray); doc.text('No se adjuntó boletín hidrometeorológico.', 132, 165)
+    return
+  }
+  if (data.format === 'manual' && data.manual) {
+    renderManualWarning(doc, data)
     return
   }
   if (data.type === 'forecast') {
@@ -757,6 +763,60 @@ function renderHydrometeorology(doc, data) {
 // Advertencia gráfica (sin capa de texto): se usa el recorte de la página 2,
 // el mismo del SITREP. Los bloques "¿Qué puede pasar?" y "Zonas afectadas"
 // van lado a lado para que el texto se lea; el mapa queda a la derecha.
+// Boletín ingresado a mano: en lugar de las capturas de la advertencia, el texto
+// en dos columnas (encabezado y párrafos | zonas afectadas) y el mapa a la derecha.
+function renderManualWarning(doc, data) {
+  const manual = data.manual
+  const mapImage = data.mapImage
+  const area = { x: 132, y: 161, width: mapImage ? 124 : 153, height: 33.5 }
+  const gap = 4
+  const columnWidth = (area.width - gap) / 2
+  const headerLines = manualHeaderLines(manual)
+  const columns = [
+    [
+      ...headerLines.map((text, index) => ({ text, bold: true, dot: index === 0, after: index === headerLines.length - 1 ? 0.8 : 0 })),
+      ...manual.paragraphs.map((text) => ({ text, after: 0.8 })),
+    ],
+    [
+      ...(manual.zones.length ? [{ text: 'ZONAS AFECTADAS:', bold: true, color: COLORS.orange, after: 0.4 }] : []),
+      ...manual.zones.map((text) => ({ text, bullet: true, after: 0.5 })),
+    ],
+  ]
+  const layout = (size) => columns.map((blocks) => blocks.map((block) => {
+    font(doc, block.bold ? 'bold' : 'normal', size)
+    const indent = block.bullet ? 2.2 : block.dot ? 2.8 : 0
+    return { ...block, indent, lines: doc.splitTextToSize(block.text, columnWidth - indent) }
+  }))
+  const heightOf = (blocks, lineHeight) => blocks.reduce((total, block) => total + block.lines.length * lineHeight + block.after, 0)
+  let size = 5.4
+  let measured = layout(size)
+  while (size > 3.6 && Math.max(...measured.map((blocks) => heightOf(blocks, size * 0.4))) > area.height) {
+    size -= 0.2
+    measured = layout(size)
+  }
+  const lineHeight = size * 0.4
+  measured.forEach((blocks, columnIndex) => {
+    const x = area.x + columnIndex * (columnWidth + gap)
+    let y = area.y + 0.5
+    blocks.forEach((block) => {
+      if (block.dot) {
+        doc.setFillColor(...manual.alertRgb); doc.setDrawColor(90, 52, 16); doc.setLineWidth(0.12)
+        doc.circle(x + 1, y - lineHeight * 0.32, Math.min(1, lineHeight * 0.45), 'FD')
+      }
+      font(doc, block.bold ? 'bold' : 'normal', size, block.color || COLORS.black)
+      if (block.bullet) doc.text('•', x + 0.4, y)
+      block.lines.forEach((line) => { doc.text(line, x + block.indent, y); y += lineHeight })
+      y += block.after
+    })
+  })
+  if (mapImage) {
+    const properties = doc.getImageProperties(mapImage)
+    const box = { x: 259, y: 158.5, width: 28, height: 36 }
+    const scale = Math.min(box.width / properties.width, box.height / properties.height)
+    doc.addImage(mapImage, properties.fileType || 'PNG', box.x + (box.width - properties.width * scale) / 2, box.y, properties.width * scale, properties.height * scale)
+  }
+}
+
 function renderWarningDetailImages(doc, data, mapImage) {
   const area = { x: 131, y: 158.5, width: mapImage ? 126 : 156, height: 36.5 }
   const parts = data.detailParts?.length

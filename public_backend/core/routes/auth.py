@@ -28,7 +28,7 @@ def _user_payload(user):
         key: user.get(key)
         for key in (
             "id", "nombre", "apellido", "nombre_usuario", "correo", "rol",
-            "activo", "debe_cambiar_password", "creado_en", "actualizado_en",
+            "tipo_usuario", "activo", "debe_cambiar_password", "creado_en", "actualizado_en",
         )
     }
 
@@ -49,6 +49,8 @@ def _validate_user(data, partial=False):
         return "El nombre de usuario debe tener al menos 3 caracteres"
     if data.get("rol") not in (None, "administrador", "usuario"):
         return "Rol inválido"
+    if data.get("tipo_usuario") not in (None, "nacional", "provincial"):
+        return "Tipo de usuario inválido"
     password = str(data.get("password", ""))
     if password and len(password) < 8:
         return "La contraseña debe tener al menos 8 caracteres"

@@ -19,6 +19,7 @@ import {
 import { aggregateRoadCategories, isUndefinedRoadCategory, roadColumnLayout, roadKilometersTotal } from './roadCategorySummary.js'
 import { PATRIMONY_ICON, PATRIMONY_LABEL, patrimonyTotal } from './patrimony.js'
 import { sitrepFileName } from './sitrepFileName.js'
+import { manualHeaderLines } from './manualHydroBulletin.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
 
@@ -636,18 +637,14 @@ function hydrometeorologySegments(text) {
 function renderHydrometeorology(doc, currentY, data) {
   if (!data?.text && !data?.detailImage) return currentY
   if (data.type === 'forecast') return renderHydrometeorologyForecast(doc, currentY, data)
+  if (data.format === 'manual' && data.manual) return renderManualHydrometeorology(doc, currentY, data)
 
   const visualWidth = data.detailImage ? 74 : 47
   const gap = 4
   const textWidth = PAGE.contentWidth - visualWidth - gap
-  // Boletín ingresado a mano: título en negrita y párrafos separados por línea en blanco.
-  const paragraphs = (data.format === 'manual' ? String(data.text || '').split(/\n\s*\n/) : [String(data.text || '')])
-    .map((value) => value.replace(/\s+/g, ' ').trim()).filter(Boolean)
-  font(doc, 'bold', 7.8)
-  const titleLines = data.title ? doc.splitTextToSize(String(data.title), textWidth) : []
   font(doc, 'normal', 7.4)
-  const lines = paragraphs.flatMap((paragraph) => doc.splitTextToSize(paragraph, textWidth))
-  const textHeight = lines.length * 3.45 + Math.max(0, paragraphs.length - 1) * 1.5 + titleLines.length * 3.6 + (titleLines.length ? 1.5 : 0)
+  const lines = doc.splitTextToSize(String(data.text || ''), textWidth)
+  const textHeight = lines.length * 3.45
   const mapHeight = data.mapImage ? Math.min(data.detailImage ? 60 : 65, visualWidth / (data.mapAspectRatio || 0.78)) : 0
   const mapWidth = data.mapImage ? Math.min(visualWidth, mapHeight * (data.mapAspectRatio || 0.78)) : 0
   const detailWidth = data.detailImage ? textWidth : 0
@@ -677,22 +674,13 @@ function renderHydrometeorology(doc, currentY, data) {
     doc.addImage(data.detailImage, 'PNG', textX, startY, detailWidth, detailHeight)
     textBottom = startY + detailHeight
   } else {
-    let paragraphY = startY
-    if (titleLines.length) {
-      font(doc, 'bold', 7.8, C.navy)
-      titleLines.forEach((line) => { doc.text(line, textX, paragraphY); paragraphY += 3.6 })
-      paragraphY += 1.5
-    }
-    paragraphs.forEach((paragraph, index) => {
-      paragraphY = renderRichParagraph(doc, paragraphY, hydrometeorologySegments(paragraph), {
-        left: textX,
-        width: textWidth,
-        fontSize: 7.4,
-        lineHeight: 3.45,
-        estimatedHeight: textHeight,
-      }) - (index === paragraphs.length - 1 ? 0 : 0.5)
+    textBottom = renderRichParagraph(doc, startY, hydrometeorologySegments(data.text), {
+      left: textX,
+      width: textWidth,
+      fontSize: 7.4,
+      lineHeight: 3.45,
+      estimatedHeight: textHeight,
     })
-    textBottom = paragraphY
   }
   let rightBottom = textBottom
   if (data.tableImage && !data.detailImage) {
@@ -702,6 +690,93 @@ function renderHydrometeorology(doc, currentY, data) {
     rightBottom = tableY + tableHeight
   }
   return Math.max(leftBottom, rightBottom) + 3
+}
+
+// Texto justificado (la última línea de cada párrafo queda alineada a la izquierda).
+function justifiedText(doc, text, x, y, width, lineHeight) {
+  const lines = doc.splitTextToSize(String(text || ''), width)
+  lines.forEach((line, index) => {
+    const words = line.trim().split(/\s+/)
+    if (index === lines.length - 1 || words.length < 2) {
+      doc.text(line.trim(), x, y)
+    } else {
+      const wordsWidth = words.reduce((total, word) => total + doc.getTextWidth(word), 0)
+      const space = (width - wordsWidth) / (words.length - 1)
+      let wordX = x
+      words.forEach((word) => { doc.text(word, wordX, y); wordX += doc.getTextWidth(word) + space })
+    }
+    y += lineHeight
+  })
+  return y
+}
+
+// Boletín del INAMHI ingresado a mano: diagramación "boletín para SITREP 2026-2027".
+function renderManualHydrometeorology(doc, currentY, data) {
+  const manual = data.manual
+  const headerLines = manualHeaderLines(manual)
+  const mapWidth = 82
+  const gap = 6
+  const textX = PAGE.left + mapWidth + gap
+  const textWidth = PAGE.contentWidth - mapWidth - gap
+  const bulletIndent = 5
+  const size = 7.6
+  const lineHeight = 3.35
+  font(doc, 'normal', size)
+  const paragraphLines = manual.paragraphs.map((paragraph) => doc.splitTextToSize(paragraph, textWidth).length)
+  const zoneLines = manual.zones.map((zone) => doc.splitTextToSize(zone, textWidth - bulletIndent).length)
+  const tableWidth = Math.min(textWidth, 78)
+  const tableHeight = data.tableImage ? tableWidth / (data.tableAspectRatio || 2) : 0
+  const textHeight = paragraphLines.reduce((total, count) => total + count * lineHeight + 1.8, 0)
+    + (manual.zones.length ? lineHeight + 1.8 + zoneLines.reduce((total, count) => total + count * lineHeight + 0.8, 0) + 1.5 : 0)
+    + (tableHeight ? tableHeight + 1 : 0)
+  const mapHeight = data.mapImage ? Math.min(118, mapWidth / (data.mapAspectRatio || 0.9)) : 0
+  const headerHeight = headerLines.length * 4.6 + 1.5
+  currentY = ensurePageSpace(doc, currentY, headerHeight + Math.max(mapHeight, textHeight) + 13)
+  currentY = renderSectionTitle(doc, currentY + 2, '2', 'Situación Hidrometeorológica actual')
+
+  // ● ADVERTENCIA # 92 / AMENAZA / VIGENCIA
+  headerLines.forEach((line, index) => {
+    const lineX = index === 0 ? PAGE.left + 5 : PAGE.left
+    if (index === 0) {
+      doc.setFillColor(...manual.alertRgb); doc.setDrawColor(90, 52, 16); doc.setLineWidth(0.2)
+      doc.circle(PAGE.left + 1.9, currentY - 1.15, 1.75, 'FD')
+    }
+    font(doc, 'normal', 8.4, C.black)
+    doc.text(line, lineX, currentY)
+    currentY += 4.6
+  })
+  currentY += 1.5
+  const startY = currentY
+
+  if (data.mapImage) {
+    const width = Math.min(mapWidth, mapHeight * (data.mapAspectRatio || 0.9))
+    doc.addImage(data.mapImage, 'PNG', PAGE.left + (mapWidth - width) / 2, startY, width, mapHeight)
+  }
+
+  let textY = startY + 1.5
+  font(doc, 'normal', size, C.black)
+  manual.paragraphs.forEach((paragraph) => {
+    textY = justifiedText(doc, paragraph, textX, textY, textWidth, lineHeight) + 1.8
+  })
+  if (manual.zones.length) {
+    font(doc, 'normal', size, C.black)
+    doc.text('ZONAS AFECTADAS:', textX, textY)
+    textY += lineHeight + 1.8
+    manual.zones.forEach((zone) => {
+      font(doc, 'bold', size, C.black)
+      doc.text('•', textX + 1.6, textY)
+      font(doc, 'normal', size, C.black)
+      textY = justifiedText(doc, zone, textX + bulletIndent, textY, textWidth - bulletIndent, lineHeight) + 0.8
+    })
+    textY += 1.5
+  }
+
+  // Cuadro "Cantidad estimada de precipitación diaria": imagen pegada, centrada en la columna.
+  if (data.tableImage) {
+    doc.addImage(data.tableImage, 'PNG', textX + (textWidth - tableWidth) / 2, textY - 1, tableWidth, tableHeight)
+    textY += tableHeight
+  }
+  return Math.max(startY + mapHeight, textY) + 3
 }
 
 function renderHydrometeorologyForecast(doc, currentY, data) {
