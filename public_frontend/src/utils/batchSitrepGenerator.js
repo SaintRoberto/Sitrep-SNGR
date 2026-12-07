@@ -113,7 +113,7 @@ async function loadReportData({ desde, hasta, province, token }) {
   delete data.dpa
   if (provincial) {
     data.nationalCoeItems = []
-    data.provincialCoeItems = []
+    data.provincialCoeItems = data.provincialCoeItems.map((row) => ({ Provincia: province.name, ...row }))
     data.municipalCoeItems = data.municipalCoeItems.map((row) => ({ Provincia: province.name, ...row }))
     data.parishCoeItems = data.parishCoeItems.map((row) => ({ Provincia: province.name, ...row }))
   }

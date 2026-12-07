@@ -196,6 +196,15 @@ function sum(items, key) {
   return items.reduce((total, row) => total + n(row?.[key]), 0)
 }
 
+// Los bonos no se muestran en las tablas de asistencia humanitaria, así que
+// "Total Bienes" (que en la base los incluye) se recalcula sin ellos.
+function withoutBonos(items) {
+  return (items || []).map((row) => {
+    const bonos = Object.keys(row || {}).filter((key) => /bono/i.test(key)).reduce((total, key) => total + n(row[key]), 0)
+    return bonos && row?.['Total Bienes'] !== undefined ? { ...row, 'Total Bienes': n(row['Total Bienes']) - bonos } : row
+  })
+}
+
 function has(items, key) {
   return items.some((row) => row?.[key] !== undefined && row?.[key] !== null && String(row[key]).trim() !== '')
 }
@@ -1489,6 +1498,8 @@ export async function buildEventosLluviasWord({
   provinceName = '',
   importantPointLines = null,
 } = {}) {
+  asistenciaItems = withoutBonos(asistenciaItems)
+  asistenciaSNDGIRDItems = withoutBonos(asistenciaSNDGIRDItems)
   const entityKey = reportScope === 'provincial' ? 'Canton' : 'Provincia'
   const entityLabel = reportScope === 'provincial' ? 'Cantón' : 'Provincia'
   const groups = indicatorGroups(items, viasCategoriaItems)
@@ -1934,7 +1945,7 @@ export async function buildEventosLluviasWord({
     children.push(subsectionTitle('Comités de Operaciones de Emergencias (COE) activados:'))
     if (national) children.push(paragraphFromSegments([[`COE Nacional activo desde el ${declarationDate(national.FechaInicial)}.`, true]], { bullet: true }))
     if (provincial.length) {
-      children.push(paragraphFromSegments([[`${fmt(provincial.length)} COE provinciales:`, true]], { bullet: true }))
+      children.push(paragraphFromSegments([[`${fmt(provincial.length)} ${provincial.length === 1 ? 'COE provincial' : 'COE provinciales'}:`, true]], { bullet: true }))
       addTable(children, dataTable([
         { key: '__no__', label: 'Nro.', format: (_value, _row, index) => index + 1 },
         { key: 'Provincia', label: 'Provincia', type: 'text' },

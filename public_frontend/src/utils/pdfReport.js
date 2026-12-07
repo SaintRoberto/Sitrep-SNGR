@@ -209,6 +209,15 @@ function sum(items, key) {
   return items.reduce((total, row) => total + n(row?.[key]), 0)
 }
 
+// Los bonos no se muestran en las tablas de asistencia humanitaria, así que
+// "Total Bienes" (que en la base los incluye) se recalcula sin ellos.
+function withoutBonos(items) {
+  return (items || []).map((row) => {
+    const bonos = Object.keys(row || {}).filter((key) => /bono/i.test(key)).reduce((total, key) => total + n(row[key]), 0)
+    return bonos && row?.['Total Bienes'] !== undefined ? { ...row, 'Total Bienes': n(row['Total Bienes']) - bonos } : row
+  })
+}
+
 function unique(items, keys) {
   return new Set(items.map((row) => keys.map((key) => row?.[key]).find((value) => value !== undefined && value !== null && String(value).trim() !== ''))
     .filter((value) => value !== undefined && String(value).trim() !== '').map(String)).size
@@ -1804,7 +1813,7 @@ function renderActivatedCoes(doc, currentY, nationalItems, provincialItems, muni
   }
 
   if (provincial.length) {
-    currentY = renderCoeSubtitle(doc, currentY, `${fmt(provincial.length)} COE provinciales:`)
+    currentY = renderCoeSubtitle(doc, currentY, `${fmt(provincial.length)} ${provincial.length === 1 ? 'COE provincial' : 'COE provinciales'}:`)
     currentY = renderCoeTable(doc, currentY, provincial, [
       { key: '__no__', label: 'Nro.', width: 8 },
       { key: 'Provincia', label: 'Provincia', width: 36 },
@@ -2149,6 +2158,8 @@ export async function buildEventosLluviasPdf({
   importantPointLines = null,
   publishedAt = new Date(), startDate = null, endDate = null, assetBaseUrl = null,
 } = {}) {
+  asistenciaItems = withoutBonos(asistenciaItems)
+  asistenciaSNDGIRDItems = withoutBonos(asistenciaSNDGIRDItems)
   const assets = await loadPdfAssets(assetBaseUrl)
   const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true })
   registerFonts(doc, assets)

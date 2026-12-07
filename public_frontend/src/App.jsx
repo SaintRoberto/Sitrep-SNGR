@@ -1368,6 +1368,14 @@ const SHOW_HYDRO_PDF_UPLOAD = false
 
 // Tipo de usuario: el nacional (y el administrador) genera el SITREP nacional y
 // el provincial; el usuario provincial solo genera el provincial.
+// Los bonos no se muestran en las tablas de asistencia humanitaria, así que
+// "Total Bienes" (que en la base los incluye) se recalcula sin ellos.
+function withoutBonos(items) {
+  return (items || []).map((row) => {
+    const bonos = Object.keys(row || {}).filter((key) => /bono/i.test(key)).reduce((total, key) => total + n(row[key]), 0)
+    return bonos && row?.['Total Bienes'] !== undefined ? { ...row, 'Total Bienes': n(row['Total Bienes']) - bonos } : row
+  })
+}
 function sitrepScopes(user) {
   if (!user || user.rol === 'administrador') return { national: true, provincial: true }
   return { national: user.tipo_usuario !== 'provincial', provincial: true }
@@ -1431,7 +1439,6 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
   const [savedBulletins, setSavedBulletins] = useState([])
   const [savedBulletinId, setSavedBulletinId] = useState('')
   const [savedBulletinsStatus, setSavedBulletinsStatus] = useState('')
-  const isAdmin = user?.rol === 'administrador'
   const [comparisonPdf, setComparisonPdf] = useState(null)
   const [comparisonFileName, setComparisonFileName] = useState('')
   const [comparisonPdfLoading, setComparisonPdfLoading] = useState(false)
@@ -1572,15 +1579,15 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
     }
   }
 
-  // Boletines del INAMHI ingresados a mano y guardados en la base de datos (solo administradores).
+  // Boletines del INAMHI ingresados a mano y guardados en la base de datos.
+  // Todos los usuarios pueden elegirlos; solo el administrador los crea, edita o elimina.
   const bulletinRequest = (path, options = {}) => authRequest(path, { ...options, token: localStorage.getItem(AUTH_TOKEN_KEY) || '' })
 
   const loadSavedBulletins = useCallback(() => {
-    if (!isAdmin) return Promise.resolve()
     return authRequest('/api/hydro-bulletins', { token: localStorage.getItem(AUTH_TOKEN_KEY) || '' })
       .then((data) => { setSavedBulletins(data.items || []); setSavedBulletinsStatus('') })
       .catch((err) => setSavedBulletinsStatus(`No se pudieron cargar los boletines guardados: ${err.message}`))
-  }, [isAdmin])
+  }, [])
 
   useEffect(() => { loadSavedBulletins() }, [loadSavedBulletins])
 
@@ -1843,7 +1850,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
     [asistenciaItems, isProvincialSitrep]
   )
   const section6Rows = useMemo(() => {
-    const sorted = [...asistenciaItems].sort((a, b) => n(b?.['Total Bienes']) - n(a?.['Total Bienes']))
+    const sorted = withoutBonos(asistenciaItems).sort((a, b) => n(b?.['Total Bienes']) - n(a?.['Total Bienes']))
     return sorted.map((row, idx) => ({ __no__: idx + 1, ...row }))
   }, [asistenciaItems])
   const section6ColsFiltered = useMemo(
@@ -2027,7 +2034,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
     [asistenciaSNDGIRDItems, isProvincialSitrep]
   )
   const section6SNDGIRDRows = useMemo(() => {
-    const sorted = [...asistenciaSNDGIRDItems].sort((a, b) => n(b?.['Total Bienes']) - n(a?.['Total Bienes']))
+    const sorted = withoutBonos(asistenciaSNDGIRDItems).sort((a, b) => n(b?.['Total Bienes']) - n(a?.['Total Bienes']))
     return sorted.map((row, idx) => ({ __no__: idx + 1, ...row }))
   }, [asistenciaSNDGIRDItems])
   const section6SNDGIRDColsFiltered = useMemo(
@@ -2447,7 +2454,10 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         setNivelesAlertaItems(scopedRows(dataNivelesAlerta?.items))
         setDeclaratoriasEmergenciaItems(scopedRows(dataDeclaratoriasEmergencia?.items))
         setCoeNacionalItems(isProvincialSitrep ? [] : scopedRows(dataCoeNacional?.items))
-        setCoeProvincialItems(isProvincialSitrep ? [] : scopedRows(dataCoeProvincial?.items))
+        // En el SITREP provincial solo se muestra el COE de la provincia elegida.
+        setCoeProvincialItems(scopedRows(dataCoeProvincial?.items).map((row) => (
+          isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
+        )))
         setCoeMunicipalItems(scopedRows(dataCoeMunicipal?.items).map((row) => (
           isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
         )))
@@ -2703,7 +2713,9 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         alertDeclarations: filteredItems(dataNivelesAlerta),
         emergencyDeclarations: filteredItems(dataDeclaratoriasEmergencia),
         nationalCoeItems: isProvincialSitrep ? [] : filteredItems(dataCoeNacional),
-        provincialCoeItems: isProvincialSitrep ? [] : filteredItems(dataCoeProvincial),
+        provincialCoeItems: filteredItems(dataCoeProvincial).map((row) => (
+          isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
+        )),
         municipalCoeItems: filteredItems(dataCoeMunicipal).map((row) => (
           isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
         )),
@@ -3165,7 +3177,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
             </label>
           )}
 
-          {tipo === 'lluvias' && isSitrep && isAdmin && (
+          {tipo === 'lluvias' && isSitrep && (
             <div className="saved-bulletin-picker">
               <label>
                 Boletín hidrometeorológico del INAMHI
@@ -3930,7 +3942,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
 
                     {coeProvincialesActivos.length > 0 && (
                       <div className="coe-block">
-                        <h4>{formatInt(coeProvincialesActivos.length)} COE provinciales:</h4>
+                        <h4>{formatInt(coeProvincialesActivos.length)} {coeProvincialesActivos.length === 1 ? 'COE provincial' : 'COE provinciales'}:</h4>
                         <div className="table-wrap coe-table-wrap coe-provincial-wrap">
                           <table className="coe-table coe-provincial-table">
                             <thead><tr>{COE_PROVINCIAL_COLS.map(([, label]) => <th key={`coe-p-${label}`}>{label}</th>)}</tr></thead>

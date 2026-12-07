@@ -44,8 +44,9 @@ def _validate(datos):
     return None
 
 
+# Consultar boletines: cualquier usuario autenticado (para elegirlo en el SITREP).
+# Crear, editar y eliminar: solo administrador.
 @hydro_bulletins_bp.get("")
-@require_admin
 def bulletins_index():
     try:
         items = list_hydro_bulletins()
@@ -56,7 +57,6 @@ def bulletins_index():
 
 
 @hydro_bulletins_bp.get("/<int:bulletin_id>")
-@require_admin
 def bulletins_show(bulletin_id):
     try:
         item = get_hydro_bulletin(bulletin_id)
