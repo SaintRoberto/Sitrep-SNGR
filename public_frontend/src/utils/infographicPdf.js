@@ -1,6 +1,9 @@
 import jsPDFPackage from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { buildMunicipalCoeSummary, uniqueActiveCoeRows } from './coeConfig.js'
+import { implementedShelterCount, shelterLocationText } from './shelterText.js'
+import { reconcileRoadKilometers } from './roadCategorySummary.js'
+import { declarationBlocks } from './declarationText.js'
 import {
   buildProvinceImpactMap,
   ECUADOR_PROVINCES,
@@ -18,6 +21,7 @@ import {
   projectedCantonPolygons,
   provinceCantons,
 } from './cantonImpactMap.js'
+import { sitrepFileName } from './sitrepFileName.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
 
@@ -67,6 +71,7 @@ const METRICS = [
 ]
 
 const PAGE_TWO_ICONS = [
+  'necesidad alojamiento.png',
   'alojamientos temporales_mtt4.png',
   'total familias.png',
   'total personas.png',
@@ -560,34 +565,32 @@ function renderProvinceTable(doc, items) {
   const rows = items.map((row) => ({
     province: String(row?.Provincia || '').replace(/Santo Domingo de (los|Los) Ts[aá]chilas/i, 'Santo Domingo'),
     deceased: n(row?.Fallecidos),
-    estimatedPeople: n(row?.EstimadasPersonas),
-    estimatedFamilies: n(row?.EstimadasFamilias),
-    estimatedHomes: n(row?.EstimadasViviendas),
     impacted: n(row?.ImpactadasPersonas),
     affectedHomes: n(row?.AfectadosViviendas),
     destroyedHomes: n(row?.DestruidosViviendas),
     roads: n(row?.AfectadosKilometros),
   })).filter((row) => row.province).sort((a, b) => b.impacted - a.impacted)
-  const body = rows.map((row) => [row.province, fmt(row.deceased), fmt(row.estimatedPeople), fmt(row.estimatedFamilies), fmt(row.estimatedHomes), fmt(row.impacted), fmt(row.affectedHomes), fmt(row.destroyedHomes), fmt(row.roads, true)])
-  body.push(['Total', fmt(rows.reduce((a, x) => a + x.deceased, 0)), fmt(rows.reduce((a, x) => a + x.estimatedPeople, 0)), fmt(rows.reduce((a, x) => a + x.estimatedFamilies, 0)), fmt(rows.reduce((a, x) => a + x.estimatedHomes, 0)), fmt(rows.reduce((a, x) => a + x.impacted, 0)), fmt(rows.reduce((a, x) => a + x.affectedHomes, 0)), fmt(rows.reduce((a, x) => a + x.destroyedHomes, 0)), fmt(rows.reduce((a, x) => a + x.roads, 0), true)])
+  // Sin columnas de estimaciones (personas, familias y viviendas estimadas).
+  const body = rows.map((row) => [row.province, fmt(row.deceased), fmt(row.impacted), fmt(row.affectedHomes), fmt(row.destroyedHomes), fmt(row.roads, true)])
+  body.push(['Total', fmt(rows.reduce((a, x) => a + x.deceased, 0)), fmt(rows.reduce((a, x) => a + x.impacted, 0)), fmt(rows.reduce((a, x) => a + x.affectedHomes, 0)), fmt(rows.reduce((a, x) => a + x.destroyedHomes, 0)), fmt(rows.reduce((a, x) => a + x.roads, 0), true)])
   const maximum = Math.max(1, ...rows.map((row) => row.impacted))
   autoTable(doc, {
     startY: 75,
     margin: { left: 190, right: 7 },
     tableWidth: 100,
-    head: [['Provincia', 'Personas\nfallecidas', 'Personas\nestimadas', 'Familias\nestimadas', 'Viviendas\nestimadas', 'Personas\nimpactadas', 'Viviendas\nafectadas', 'Viviendas\ndestruidas', 'Km vías\nafectadas']],
+    head: [['Provincia', 'Personas\nfallecidas', 'Personas\nimpactadas', 'Viviendas\nafectadas', 'Viviendas\ndestruidas', 'Km vías\nafectadas']],
     body,
     theme: 'plain',
     styles: { font: 'BarlowCondensed', fontSize: 5.8, cellPadding: 0.06, halign: 'center', minCellHeight: 2.55 },
     headStyles: { fillColor: COLORS.white, textColor: COLORS.navy, fontStyle: 'bold', fontSize: 5.5, lineWidth: 0 },
     alternateRowStyles: { fillColor: [241, 246, 252] },
-    columnStyles: { 0: { halign: 'left', cellWidth: 20 }, 1: { cellWidth: 8 }, 2: { cellWidth: 10 }, 3: { cellWidth: 10 }, 4: { cellWidth: 10 }, 5: { cellWidth: 11 }, 6: { cellWidth: 10 }, 7: { cellWidth: 11 }, 8: { cellWidth: 10 } },
+    columnStyles: { 0: { halign: 'left', cellWidth: 25 }, 1: { cellWidth: 14 }, 2: { cellWidth: 16 }, 3: { cellWidth: 15 }, 4: { cellWidth: 15 }, 5: { cellWidth: 15 } },
     didParseCell: ({ cell, row, column, section }) => {
       if (section === 'head' && column.index === 0) cell.styles.halign = 'center'
       if (section !== 'body') return
       if (row.index === body.length - 1) {
         cell.styles.fillColor = COLORS.blue; cell.styles.textColor = COLORS.white; cell.styles.fontStyle = 'bold'
-      } else if (column.index === 5) {
+      } else if (column.index === 2) {
         const ratio = rows[row.index].impacted / maximum
         cell.styles.fillColor = ratio > 0.5 ? [245, 183, 64] : ratio > 0.1 ? [252, 216, 134] : [255, 242, 215]
       }
@@ -606,18 +609,18 @@ function renderProvinceChart(doc, items) {
     const gy = y + height - index * height / 4
     doc.setDrawColor(224, 228, 233); doc.setLineWidth(0.1); doc.line(x, gy, x + width, gy)
     font(doc, 'normal', 3.2, COLORS.gray)
-    doc.text(fmt(Math.round(maxPeople * index / 4)), x - 1.2, gy + 0.8, { align: 'right' })
-    doc.text(fmt(Math.round(maxEvents * index / 4)), x + width + 1.2, gy + 0.8)
+    doc.text(fmt(Math.round(maxEvents * index / 4)), x - 1.2, gy + 0.8, { align: 'right' })
+    doc.text(fmt(Math.round(maxPeople * index / 4)), x + width + 1.2, gy + 0.8)
   }
   const slot = width / rows.length
   const barWidth = Math.max(1, slot * 0.5)
   const bars = rows.map((row, index) => {
     const barX = x + index * slot + (slot - barWidth) / 2
-    const barHeight = row.people / maxPeople * height
+    const barHeight = row.events / maxEvents * height
     return { x: barX, width: barWidth, height: barHeight, top: y + height - barHeight }
   })
   const centers = bars.map((bar) => bar.x + bar.width / 2)
-  const points = centers.map((centerX, index) => [centerX, y + height - rows[index].events / maxEvents * height])
+  const points = centers.map((centerX, index) => [centerX, y + height - rows[index].people / maxPeople * height])
   const valueLabel = (text, centerX, top, fillColor) => {
     font(doc, 'normal', 3.25, COLORS.gray)
     const labelWidth = Math.max(4, doc.getTextWidth(text) + 1)
@@ -629,15 +632,12 @@ function renderProvinceChart(doc, items) {
   const maxProvinceLabelWidth = Math.max(...rows.map((row) => doc.getTextWidth(row.label.toUpperCase())))
   const labelAngle = 65
   const labelRadians = labelAngle * Math.PI / 180
-  const peopleLabels = []
+  const eventLabels = rows.map(() => null)
   rows.forEach((row, index) => {
     const bar = bars[index]
     const centerX = centers[index]
     doc.setFillColor(69, 114, 190); doc.rect(bar.x, bar.top, bar.width, bar.height, 'F')
-    if (row.people) peopleLabels.push({
-      text: fmt(row.people), centerX,
-      top: Math.min(y + height - 3, Math.max(y + 3.1, bar.top + 0.45)),
-    })
+    if (row.events) eventLabels[index] = { text: fmt(row.events), centerX, top: Math.max(y - 2.4, bar.top - 3) }
     const provinceLabel = row.label.toUpperCase()
     const labelAnchorY = y + height + 2
     const labelWidth = doc.getTextWidth(provinceLabel)
@@ -648,18 +648,22 @@ function renderProvinceChart(doc, items) {
   doc.setDrawColor(...COLORS.orange); doc.setLineWidth(0.65)
   for (let index = 1; index < points.length; index += 1) doc.line(points[index - 1][0], points[index - 1][1], points[index][0], points[index][1])
   points.forEach(([px, py]) => { doc.setFillColor(...COLORS.orange); doc.circle(px, py, 0.55, 'F') })
-  peopleLabels.forEach((label) => valueLabel(label.text, label.centerX, label.top, [218, 227, 244]))
+  eventLabels.filter(Boolean).forEach((label) => valueLabel(label.text, label.centerX, label.top, [218, 227, 244]))
   points.forEach(([px, py], index) => {
-    if (rows[index].events) valueLabel(fmt(rows[index].events), px, Math.max(y + 0.2, py - 3.4), COLORS.lightOrange)
+    if (!rows[index].people) return
+    let top = Math.max(y - 2.4, py - 3.4)
+    const eventLabel = eventLabels[index]
+    if (eventLabel && Math.abs(top - eventLabel.top) < 2.8) top = eventLabel.top + 3
+    valueLabel(fmt(rows[index].people), px, top, COLORS.lightOrange)
   })
   const labelDepth = maxProvinceLabelWidth * Math.sin(labelRadians)
   const legendY = Math.min(194.2, y + height + Math.max(12, labelDepth + 3.2))
   const legendX = x + width / 2 - 28
   doc.setFillColor(69, 114, 190); doc.rect(legendX, legendY - 1.8, 4.5, 2.1, 'F')
-  font(doc, 'normal', 4.2, COLORS.gray); doc.text('Personas Impactadas', legendX + 5.5, legendY)
+  font(doc, 'normal', 4.2, COLORS.gray); doc.text('Nro. de eventos', legendX + 5.5, legendY)
   doc.setDrawColor(...COLORS.orange); doc.setLineWidth(0.6); doc.line(legendX + 34, legendY - 0.9, legendX + 39, legendY - 0.9)
   doc.setFillColor(...COLORS.orange); doc.circle(legendX + 36.5, legendY - 0.9, 0.55, 'F')
-  doc.text('Nro. de eventos', legendX + 40, legendY)
+  doc.text('Personas Impactadas', legendX + 40, legendY)
 }
 
 function renderHydrometeorology(doc, data) {
@@ -709,6 +713,10 @@ function renderHydrometeorology(doc, data) {
     return
   }
   const image = data.mapImage || data.images?.[0] || data.tableImage
+  if (!String(data.detailText || '').trim() && (data.detailParts?.length || data.detailImage)) {
+    renderWarningDetailImages(doc, data, image)
+    return
+  }
   const textWidth = image ? 125 : 154
   const textValue = String(data.detailText || data.text || data.label || 'Boletín procesado.')
     .replace(/\r\n?/g, '\n')
@@ -743,6 +751,34 @@ function renderHydrometeorology(doc, data) {
     const width = properties.width * scale
     const height = properties.height * scale
     doc.addImage(image, properties.fileType || 'PNG', box.x + (box.width - width) / 2, box.y, width, height)
+  }
+}
+
+// Advertencia gráfica (sin capa de texto): se usa el recorte de la página 2,
+// el mismo del SITREP. Los bloques "¿Qué puede pasar?" y "Zonas afectadas"
+// van lado a lado para que el texto se lea; el mapa queda a la derecha.
+function renderWarningDetailImages(doc, data, mapImage) {
+  const area = { x: 131, y: 158.5, width: mapImage ? 126 : 156, height: 36.5 }
+  const parts = data.detailParts?.length
+    ? data.detailParts.map((part) => part.image)
+    : [data.detailImage]
+  const gap = 2.5
+  const slotWidth = (area.width - gap * (parts.length - 1)) / parts.length
+  parts.forEach((partImage, index) => {
+    const properties = doc.getImageProperties(partImage)
+    const scale = Math.min(slotWidth / properties.width, area.height / properties.height)
+    const width = properties.width * scale
+    const height = properties.height * scale
+    const slotX = area.x + index * (slotWidth + gap)
+    doc.addImage(partImage, properties.fileType || 'PNG', slotX + (slotWidth - width) / 2, area.y, width, height)
+  })
+  if (mapImage) {
+    const properties = doc.getImageProperties(mapImage)
+    const box = { x: 259, y: 158.5, width: 28, height: 36 }
+    const scale = Math.min(box.width / properties.width, box.height / properties.height)
+    const width = properties.width * scale
+    const height = properties.height * scale
+    doc.addImage(mapImage, properties.fileType || 'PNG', box.x + (box.width - width) / 2, box.y, width, height)
   }
 }
 
@@ -818,40 +854,44 @@ function renderAssistance(doc, options, assets) {
   renderAssistanceChart(doc, 10, 152, sectionWidth - 7, 18, options.asistenciaSNDGIRDItems, [85, 154, 211])
 }
 
-function joinedPlaces(rows, keys) {
-  return rows.map((row) => keys.map((key) => row?.[key]).filter(Boolean).join(' - ')).filter(Boolean).join(', ')
-}
-
-function declarationScope(row) {
-  return String(row?.Ambito || row?.Ámbito || row?.Tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-}
-
-function declarationDetails(rows) {
-  const details = rows.map((row) => row?.Observacion || row?.Descripción || row?.Descripcion
-    || joinedPlaces([row], ['Provincia', 'Canton', 'NivelAlerta'])).filter(Boolean)
-  return [...new Set(details)].join(' ') || 'Sin registros reportados.'
-}
-
 function renderActiveShelters(doc, options, assets, x, width) {
   sectionBand(doc, x, 140.5, width, 'ALOJAMIENTOS ACTIVOS')
   const shelters = options.alojamientosItems || []
-  const provinces = [...new Set(shelters.map((row) => row?.Provincia).filter(Boolean))]
+  // Implementados (tabla 5.3 del SITREP) + activados, familias y personas (5.1).
+  // La primera columna es más ancha: debajo lleva la lista de provincias.
   const metrics = [
-    [shelters.length, 'Total de Alojamientos\nActivados', 'alojamientos temporales_mtt4.png'],
-    [sum(shelters, 'Familias'), 'Número de Familias\nAlojadas', 'total familias.png'],
-    [sum(shelters, 'Personas'), 'Número de Personas\nAlojadas', 'total personas.png'],
+    [implementedShelterCount(options), 'Total de Alojamientos\nImplementados', 'necesidad alojamiento.png', 1.4],
+    [shelters.length, 'Total de Alojamientos\nActivados', 'alojamientos temporales_mtt4.png', 1],
+    [sum(shelters, 'Familias'), 'Número de Familias\nAlojadas', 'total familias.png', 1],
+    [sum(shelters, 'Personas'), 'Número de Personas\nAlojadas', 'total personas.png', 1],
   ]
-  metrics.forEach(([value, label, icon], index) => {
-    const centerX = x + width * (index + 0.5) / metrics.length
-    doc.addImage(assets.icons[icon], 'PNG', centerX - 7, 149.5, 14, 14)
-    emphasizedNumber(doc, value, centerX, 172.5, 30, COLORS.orange, 'center')
-    font(doc, 'bold', 6.8, COLORS.navy)
+  const totalWeight = metrics.reduce((total, metric) => total + metric[3], 0)
+  let slotX = x
+  metrics.forEach(([value, label, icon, weight], index) => {
+    const slotWidth = width * weight / totalWeight
+    const centerX = slotX + slotWidth / 2
+    if (assets.icons[icon]) doc.addImage(assets.icons[icon], 'PNG', centerX - 6.5, 149.5, 13, 13)
+    emphasizedNumber(doc, value, centerX, 172.5, 28, COLORS.orange, 'center')
+    font(doc, 'bold', 6.6, COLORS.navy)
     doc.text(label.split('\n'), centerX, 178.5, { align: 'center' })
+    if (index === 0) {
+      // Lista completa de provincias bajo "Implementados": fuente adaptable, nunca se recorta.
+      const location = shelterLocationText(options)
+      const textWidth = slotWidth - 2
+      let size = 5
+      let lines
+      do {
+        font(doc, 'normal', size, COLORS.gray)
+        lines = doc.splitTextToSize(location, textWidth)
+        if (lines.length <= 5 || size <= 3.4) break
+        size -= 0.2
+      } while (size > 3.4)
+      doc.text(lines, centerX, 186.8, { align: 'center', lineHeightFactor: 1.15 })
+    }
+    slotX += slotWidth
   })
-  font(doc, 'normal', 4.6, COLORS.gray)
-  const location = provinces.length ? `Alojamientos implementados en ${provinces.join(', ')}` : 'Sin alojamientos activos reportados.'
-  doc.text(doc.splitTextToSize(location, width / 3 - 5).slice(0, 3), x + width / 6, 188.5, { align: 'center' })
 }
+
 
 function renderCoeAndDeclarations(doc, options, assets) {
   const x = 150.5
@@ -873,27 +913,73 @@ function renderCoeAndDeclarations(doc, options, assets) {
   })
 
   sectionBand(doc, x, 52, width, 'DECLARATORIAS DE ALERTAS Y EMERGENCIAS')
-  const alertRows = options.alertDeclarations || []
-  const emergencyRows = options.emergencyDeclarations || []
-  const rowsByScope = (rows, scope) => rows.filter((row) => declarationScope(row).includes(scope))
-  const blocks = [
-    [rowsByScope(alertRows, 'nac'), 'Declaratoria de alerta roja Nacional:', true],
-    [rowsByScope(alertRows, 'prov'), 'Declaratorias de alerta roja Provinciales:', true],
-    [rowsByScope(alertRows, 'cant'), 'Declaratorias de alerta roja Cantonales:', true],
-    [rowsByScope(emergencyRows, 'prov'), 'Declaratorias de Emergencias Provinciales:', false],
-    [rowsByScope(emergencyRows, 'cant'), 'Declaratorias de Emergencias Cantonales:', false],
-  ]
-  blocks.forEach(([rows, title, isAlert], index) => {
-    const top = 61 + index * 15.4
-    emphasizedNumber(doc, rows.length, x + 2, top + 8.5, 28, COLORS.black)
+  // Solo territorios con su fecha (formato de la infografía oficial). La altura
+  // de cada recuadro se adapta al texto y la letra se reduce si hace falta,
+  // para que ninguna lista se corte.
+  const blocks = declarationBlocks(options.alertDeclarations || [], options.emergencyDeclarations || [])
+  const textWidth = width - 19
+  const available = 139 - 61
+  const gap = 1.9
+  let size = 6.2
+  let layout
+  do {
+    const lineHeight = size * 0.4
+    layout = blocks.map((block) => {
+      const lines = wrapSegments(doc, block.segments, textWidth, size)
+      return { ...block, lines, lineHeight, height: Math.max(11, 6.6 + lines.length * lineHeight + 1) }
+    })
+    const total = layout.reduce((sum, block) => sum + block.height, 0) + gap * (layout.length - 1)
+    if (total <= available || size <= 4) break
+    size -= 0.2
+  } while (size > 4)
+  let top = 61
+  layout.forEach((block) => {
+    emphasizedNumber(doc, block.count, x + 2, top + Math.min(8.5, block.height / 2 + 3), 28, COLORS.black)
     doc.setFillColor(...COLORS.pale)
-    doc.rect(x + 11, top, width - 14, 13.5, 'F')
-    font(doc, 'bold', 11, isAlert ? COLORS.red : COLORS.black)
-    doc.text(title, x + 16, top + 4.2)
-    font(doc, 'normal', 6.2, COLORS.black)
-    doc.text(doc.splitTextToSize(declarationDetails(rows), width - 19).slice(0, 3), x + 16, top + 7.9)
+    doc.rect(x + 11, top, width - 14, block.height, 'F')
+    font(doc, 'bold', 11, block.alert ? COLORS.red : COLORS.black)
+    doc.text(block.title, x + 16, top + 4.2)
+    let lineY = top + 7.6
+    block.lines.forEach((line) => {
+      let cursor = x + 16
+      line.forEach((part) => {
+        font(doc, part.bold ? 'bold' : 'normal', size, part.name && block.alert ? COLORS.blue : COLORS.black)
+        doc.text(part.text, cursor, lineY)
+        cursor += doc.getTextWidth(part.text)
+      })
+      lineY += block.lineHeight
+    })
+    top += block.height + gap
   })
   renderActiveShelters(doc, options, assets, x, width)
+}
+
+// Ajuste de línea para texto con partes en negrita: corta por palabras
+// respetando el estilo de cada segmento.
+function wrapSegments(doc, segments, maxWidth, size) {
+  const tokens = segments.flatMap((segment) => String(segment.text).split(/(\s+)/).filter((piece) => piece !== '')
+    .map((piece) => ({ text: piece, bold: Boolean(segment.bold), name: Boolean(segment.name) })))
+  const lines = []
+  let line = []
+  let lineWidth = 0
+  tokens.forEach((token) => {
+    font(doc, token.bold ? 'bold' : 'normal', size)
+    const tokenWidth = doc.getTextWidth(token.text)
+    const isSpace = /^\s+$/.test(token.text)
+    if (!isSpace && line.length && lineWidth + tokenWidth > maxWidth) {
+      while (line.length && /^\s+$/.test(line.at(-1).text)) line.pop()
+      lines.push(line)
+      line = []
+      lineWidth = 0
+    }
+    if (isSpace && !line.length) return
+    const previous = line.at(-1)
+    if (previous && previous.bold === token.bold && previous.name === token.name) previous.text += token.text
+    else line.push({ ...token })
+    lineWidth += tokenWidth
+  })
+  if (line.length) lines.push(line)
+  return lines
 }
 
 export async function buildInfographicPdf(options = {}) {
@@ -902,6 +988,8 @@ export async function buildInfographicPdf(options = {}) {
     nationalCoeItems: [], provincialCoeItems: [], municipalCoeItems: [], parishCoeItems: [],
     alertDeclarations: [], emergencyDeclarations: [], ...options,
   }
+  // El SITREP manda: km de vías unificados con los metros, igual que en el SITREP.
+  normalized.items = reconcileRoadKilometers(normalized.items || [])
   const assets = await loadAssets(normalized.assetBaseUrl, normalized.logoUrl)
   const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true })
   registerFonts(doc, assets)
@@ -922,6 +1010,5 @@ export async function buildInfographicPdf(options = {}) {
 
 export async function exportInfographicPdf(options = {}) {
   const doc = await buildInfographicPdf(options)
-  const suffix = options?.provinciaId ? `provincia_${options.provinciaId}` : 'nacional'
-  doc.save(`infografia_sitrep_lluvias_${suffix}.pdf`)
+  doc.save(sitrepFileName(options, 'pdf', { prefix: 'Infografia_SitRep' }))
 }

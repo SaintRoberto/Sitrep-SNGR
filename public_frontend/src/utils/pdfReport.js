@@ -1,4 +1,5 @@
 import jsPDFPackage from 'jspdf'
+import { shortHeaderLabel } from './shortLabel.js'
 import autoTable from 'jspdf-autotable'
 import { buildMunicipalCoeSummary, uniqueActiveCoeRows } from './coeConfig.js'
 import { highImpactEventMetaText, highImpactResponseActionGroups, normalizeHighImpactZone, sortHighImpactEventsByZone } from './highImpactEvents.js'
@@ -15,7 +16,9 @@ import {
   buildCantonImpactMap, cantonImpactValue, cantonLabelPoint, cantonMapBounds,
   cantonProjection, projectedCantonPolygons, provinceCantons,
 } from './cantonImpactMap.js'
-import { aggregateRoadCategories } from './roadCategorySummary.js'
+import { aggregateRoadCategories, isUndefinedRoadCategory, roadColumnLayout, roadKilometersTotal } from './roadCategorySummary.js'
+import { PATRIMONY_ICON, PATRIMONY_LABEL, patrimonyTotal } from './patrimony.js'
+import { sitrepFileName } from './sitrepFileName.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
 
@@ -31,7 +34,7 @@ const PAGE = { width: 210, height: 297, left: 20, right: 18, top: 27, firstTop: 
 PAGE.contentWidth = PAGE.width - PAGE.left - PAGE.right
 
 const TEMPLATE_FILES = {
-  headerLogo: 'republica-ecuador.png', headerBand: 'franja-superior.png', footer: 'footer-institucional.png',
+  headerLogo: 'republica-ecuador.png', footer: 'footer-institucional.png',
   fontRegular: 'BarlowCondensed-Regular.ttf', fontBold: 'BarlowCondensed-SemiBold.ttf',
   fontItalic: 'BarlowCondensed-LightItalic.ttf',
 }
@@ -87,49 +90,40 @@ const EVENT_TYPES = [
 
 const DETAIL_COLUMNS = [
   ['__no__', 'No.', 'index'], ['Provincia', 'Provincia', 'text'], ['NumeroEventos', 'Nro. de eventos', 'number'],
-  ['EstimadasPersonas', 'Personas Estimadas', 'number'], ['EstimadasFamilias', 'Familias Estimadas', 'number'],
-  ['EstimadasViviendas', 'Viviendas Estimadas', 'number'],
   ['Fallecidos', 'Personas Fallecidas', 'number'], ['Heridos', 'Personas Heridas', 'number'],
-  ['ImpactadasPersonas', 'Personas Impactadas', 'number', true], ['Extraviados', 'Personas Extraviadas', 'number'],
+  ['ImpactadasPersonas', 'Personas Impactadas', 'number', true],
   ['AfectadosPersonas', 'Personas Afectadas', 'number'], ['DamnificadosPersonas', 'Personas Damnificadas', 'number'],
   ['AfectadosFamilias', 'Familias Afectadas', 'number'], ['DamnificadosFamilias', 'Familias Damnificadas', 'number'],
   ['AfectadosViviendas', 'Viviendas Afectadas', 'number'], ['DestruidosViviendas', 'Viviendas Destruidas', 'number'],
   ['AfectadosPuentes', 'Puentes Afectados', 'number'], ['DestruidosPuentes', 'Puentes Destruidos', 'number'],
   ['AfectadosPrivados', 'Bienes Privados Afectados', 'number'], ['DestruidosPrivados', 'Bienes Privados Destruidos', 'number'],
   ['AfectadosPublicos', 'Bienes Públicos Afectados', 'number'], ['DestruidosPublicos', 'Bienes Públicos Destruidos', 'number'],
-  ['AfectadosEducativos', 'Centros Educativos Afectados', 'number'],
   ['DestruidosEducativos', 'Centros Educativos Destruidos', 'number'],
-  ['FuncionalEducativos', 'Centros Educativos Funcionales', 'number'], ['AfectadosSalud', 'Centros Salud Afectados', 'number'],
-  ['DestruidosSalud', 'Centros Salud Destruidos', 'number'], ['Evacuados', 'Evacuados', 'number'],
-  ['AfectadosKilometros', 'Km Vías Afectadas', 'decimal'], ['AfectadosMetros', 'Metros Vías Afectadas', 'decimal'],
+  ['AfectadosSalud', 'Centros Salud Afectados', 'number'],
+  ['DestruidosSalud', 'Centros Salud Destruidos', 'number'],
+  ['AfectadosKilometros', 'Km Vías Afectadas', 'decimal'],
   ['AfectadosHectareas', 'Hectáreas Afectadas', 'decimal'], ['PerdidosHectareas', 'Hectáreas Perdidas', 'decimal'],
   ['QuemadasHectareas', 'Hectáreas Quemadas', 'decimal'], ['AfectadosAnimales', 'Animales Afectados', 'number'],
   ['MuertosAnimales', 'Animales Muertos', 'number'],
 ].map(([key, label, type, heat = false]) => ({ key, label, type, heat }))
 
 const INDICATORS = [
-  ['ImpactadasPersonas', 'Personas Impactadas', 'Afectación a Personas', 'total personas.png'],
-  ['EstimadasPersonas', 'Personas Estimadas', 'Afectación a Personas', 'total personas.png'],
-  ['EstimadasFamilias', 'Familias Estimadas', 'Afectación a Personas', '05 familias afectadas.png'],
-  ['EstimadasViviendas', 'Viviendas Estimadas', 'Afectación a Viviendas', 'vivienda afectada.png'],
-  ['Extraviados', 'Personas Extraviadas', 'Afectación a Personas', '03 personas desaparecidas2.png'],
   ['Fallecidos', 'Personas Fallecidas', 'Afectación a Personas', '01 persona fallecida.png'],
   ['Heridos', 'Personas Heridas', 'Afectación a Personas', '02 personas heridas.png'],
   ['AfectadosPersonas', 'Personas Afectadas', 'Afectación a Personas', '04 personas afectadas.png'],
   ['DamnificadosPersonas', 'Personas Damnificadas', 'Afectación a Personas', '06 personas damnificadas.png'],
   ['AfectadosFamilias', 'Familias Afectadas', 'Afectación a Personas', '05 familias afectadas.png'],
   ['DamnificadosFamilias', 'Familias Damnificadas', 'Afectación a Personas', '07 familias damnificadas.png'],
-  ['Evacuados', 'Evacuados', 'Afectación a Personas', 'personas evacuadas.png'],
   ['AfectadosViviendas', 'Viviendas Afectadas', 'Afectación a Viviendas', 'vivienda afectada.png'],
   ['DestruidosViviendas', 'Viviendas Destruidas', 'Afectación a Viviendas', 'vivienda destruida.png'],
   ['AfectadosKilometros', 'Km Vías Afectadas', 'Afectación a servicios básicos esenciales e infraestructura', 'metros vias afectados.png', true],
-  ['AfectadosMetros', 'Metros Vías Afectadas', 'Afectación a servicios básicos esenciales e infraestructura', 'metros vias afectados.png', true],
   ['AfectadosPuentes', 'Puentes Afectados', 'Afectación a servicios básicos esenciales e infraestructura', 'puente afectado.png'],
   ['DestruidosPuentes', 'Puentes Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'puente destruido.png'],
   ['AfectadosPrivados', 'Bienes Privados Afectados', 'Afectación a servicios básicos esenciales e infraestructura', 'bienes privados afectados3.png'],
   ['DestruidosPrivados', 'Bienes Privados Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'bienes privados destruidos.png'],
   ['AfectadosPublicos', 'Bienes Públicos Afectados', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública afectada.png'],
   ['DestruidosPublicos', 'Bienes Públicos Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública destruida.png'],
+  ['__patrimonio__', PATRIMONY_LABEL, 'Afectación a servicios básicos esenciales e infraestructura', PATRIMONY_ICON],
   ['AfectadosEducativos', 'Centros Educativos Afectados', 'Infraestructura sectorial', 'establecimiento educativo afectado.png'],
   ['DestruidosEducativos', 'Centros Educativos Destruidos', 'Infraestructura sectorial', 'establecimiento educativo destruido.png'],
   ['FuncionalEducativos', 'Centros Educativos Funcionales', 'Infraestructura sectorial', 'educacion_mtt5.png'],
@@ -255,7 +249,20 @@ function reportDateOnly(value) {
   return `${parsed.getUTCFullYear()}-${String(parsed.getUTCMonth() + 1).padStart(2, '0')}-${String(parsed.getUTCDate()).padStart(2, '0')}`
 }
 
+// En las tablas, el nombre largo de Santo Domingo de los Tsáchilas se abrevia.
+function abbreviateProvinceName(value) {
+  const text = String(value ?? '')
+  const plain = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
+  if (!/^santo domingo( de los tsachilas)?$/.test(plain)) return text
+  return text === text.toUpperCase() ? 'STO DOMINGO' : 'Sto Domingo'
+}
+
+function cellText(column, value) {
+  return /^provincias?$/i.test(column?.key ?? '') ? abbreviateProvinceName(value) : String(value ?? '')
+}
+
 function tableValue(column, value) {
+  if (/^provincias?$/i.test(column?.key ?? '')) return cellText(column, value)
   if (isDateColumn(column)) return column.format ? column.format(value) : reportDate(value)
   return ['number', 'decimal'].includes(column.type) ? tableNumber(value, column.type === 'decimal') : String(value ?? '')
 }
@@ -274,6 +281,8 @@ function periodMetadata(publishedAt, sitrepNumber, startDate, endDate) {
   const sourceTime = `${String(end.getHours()).padStart(2, '0')}:${String(end.getMinutes()).padStart(2, '0')}`
   return {
     year: end.getFullYear(), startLong, endLong, startTitle, startNumeric, endNumeric,
+    startDateOnly: start.toLocaleDateString('es-EC', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+    endDateOnly: sourceDate,
     title: `${sitrepNumber ? `SitRep ${sitrepNumber}` : 'SitRep'} – Lluvias con incidencia del Evento El Niño, del ${startTitle} a la fecha`,
     coverage: `Este informe cubre el período desde el ${startNumeric} hasta el ${endNumeric}`,
     source: `Fuente: Unidades de Monitoreo SNGR - Instituciones del SNDGIRD. ${sourceDate} - ${sourceTime}`,
@@ -354,16 +363,14 @@ function font(doc, style = 'normal', size = 9, color = C.black) {
 }
 
 function renderHeader(doc, { assets, metadata, publishedAt, pageNumber, pageCount }) {
-  doc.addImage(assets.headerBand, 'PNG', 79, 0, 131, 6.3)
   doc.addImage(assets.headerLogo, 'PNG', 20, 3.3, 36, 18.3)
   font(doc, 'bold', 10.7, [39, 49, 145])
-  doc.text('Secretaría Nacional', 193, 8.7, { align: 'right' })
-  doc.text('De Gestión de Riesgos', 193, 13.4, { align: 'right' })
-  doc.text('Dirección de Monitoreo de Eventos Adversos', 193, 18.1, { align: 'right' })
+  doc.text('Secretaría Nacional De Gestión de Riesgos', 193, 10, { align: 'right' })
+  doc.text('Dirección de Monitoreo de Eventos Adversos', 193, 14.7, { align: 'right' })
   const publication = publishedAt.toLocaleDateString('es-EC', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-  const time = publishedAt.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' })
-  font(doc, 'normal', 4.8, [155, 155, 155])
-  doc.text(`Fecha y Hora de publicación: ${publication} - ${time} / Página ${pageNumber} de ${pageCount}`, 193, 22.5, { align: 'right' })
+  const time = publishedAt.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+  font(doc, 'normal', 7.7, [20, 20, 20])
+  doc.text(`Fecha y hora de publicación: ${publication} - ${time} / página ${pageNumber} de ${pageCount}`, 193, 19.6, { align: 'right' })
   if (pageNumber === 1) {
     if (metadata.report24h) {
       const titleWidth = 132
@@ -438,7 +445,7 @@ function sourceLine(doc, currentY, metadata, note = '') {
 
 function ranking(items, limit = 8, entityKey = 'Provincia') {
   return items.map((row) => ({ provincia: String(row?.[entityKey] || '').trim(), impactadas: n(row?.ImpactadasPersonas), eventos: n(row?.NumeroEventos) }))
-    .filter((row) => row.provincia && (row.impactadas || row.eventos))
+    .filter((row) => row.provincia && row.impactadas > 0)
     .sort((a, b) => b.impactadas - a.impactadas || b.eventos - a.eventos).slice(0, limit)
 }
 
@@ -633,9 +640,14 @@ function renderHydrometeorology(doc, currentY, data) {
   const visualWidth = data.detailImage ? 74 : 47
   const gap = 4
   const textWidth = PAGE.contentWidth - visualWidth - gap
+  // Boletín ingresado a mano: título en negrita y párrafos separados por línea en blanco.
+  const paragraphs = (data.format === 'manual' ? String(data.text || '').split(/\n\s*\n/) : [String(data.text || '')])
+    .map((value) => value.replace(/\s+/g, ' ').trim()).filter(Boolean)
+  font(doc, 'bold', 7.8)
+  const titleLines = data.title ? doc.splitTextToSize(String(data.title), textWidth) : []
   font(doc, 'normal', 7.4)
-  const lines = doc.splitTextToSize(String(data.text || ''), textWidth)
-  const textHeight = lines.length * 3.45
+  const lines = paragraphs.flatMap((paragraph) => doc.splitTextToSize(paragraph, textWidth))
+  const textHeight = lines.length * 3.45 + Math.max(0, paragraphs.length - 1) * 1.5 + titleLines.length * 3.6 + (titleLines.length ? 1.5 : 0)
   const mapHeight = data.mapImage ? Math.min(data.detailImage ? 60 : 65, visualWidth / (data.mapAspectRatio || 0.78)) : 0
   const mapWidth = data.mapImage ? Math.min(visualWidth, mapHeight * (data.mapAspectRatio || 0.78)) : 0
   const detailWidth = data.detailImage ? textWidth : 0
@@ -665,13 +677,22 @@ function renderHydrometeorology(doc, currentY, data) {
     doc.addImage(data.detailImage, 'PNG', textX, startY, detailWidth, detailHeight)
     textBottom = startY + detailHeight
   } else {
-    textBottom = renderRichParagraph(doc, startY, hydrometeorologySegments(data.text), {
-      left: textX,
-      width: textWidth,
-      fontSize: 7.4,
-      lineHeight: 3.45,
-      estimatedHeight: textHeight,
+    let paragraphY = startY
+    if (titleLines.length) {
+      font(doc, 'bold', 7.8, C.navy)
+      titleLines.forEach((line) => { doc.text(line, textX, paragraphY); paragraphY += 3.6 })
+      paragraphY += 1.5
+    }
+    paragraphs.forEach((paragraph, index) => {
+      paragraphY = renderRichParagraph(doc, paragraphY, hydrometeorologySegments(paragraph), {
+        left: textX,
+        width: textWidth,
+        fontSize: 7.4,
+        lineHeight: 3.45,
+        estimatedHeight: textHeight,
+      }) - (index === paragraphs.length - 1 ? 0 : 0.5)
     })
+    textBottom = paragraphY
   }
   let rightBottom = textBottom
   if (data.tableImage && !data.detailImage) {
@@ -755,7 +776,8 @@ function renderWaterBodyTable(doc, currentY, rows, title, titleColor) {
 
 function renderWaterBodies(doc, currentY, overflowedRows, risingRows, metadata) {
   if (!overflowedRows.length && !risingRows.length) return currentY
-  currentY = ensurePageSpace(doc, currentY + 8, 18)
+  // Título, párrafo y el inicio de la tabla van juntos: si no caben, pasan a la siguiente hoja.
+  currentY = ensurePageSpace(doc, currentY + 8, 60)
   font(doc, 'normal', 10.5, C.blue)
   doc.text('ESTADO DE CUERPOS DE AGUA.', PAGE.left, currentY)
   currentY += 5
@@ -836,14 +858,14 @@ function renderEventsTable(doc, currentY, items, metadata, entityKey = 'Provinci
   currentY = renderSectionTitle(doc, currentY + 2, '3', 'Eventos Adversos y Afectaciones - Resumen')
   const totalEvents = sum(items, 'NumeroEventos')
   currentY = renderRichParagraph(doc, currentY, [
-    { text: `Desde el ${metadata.startNumeric} hasta el ${metadata.endNumeric}, por lluvias se registraron un total de` },
+    { text: `Desde el ${metadata.startDateOnly} hasta el ${metadata.endDateOnly}, por lluvias se registraron un total de` },
     { text: `${fmt(totalEvents)} eventos adversos,`, bold: true },
     { text: 'distribuidos de la siguiente manera:' },
   ], { fontSize: 8.4, lineHeight: 4, estimatedHeight: 10 })
   currentY = ensurePageSpace(doc, currentY, 45)
   const sorted = [...items].sort((a, b) => n(b?.NumeroEventos) - n(a?.NumeroEventos))
   const body = sorted.map((row, index) => columns.map((column) => column.type === 'index' ? index + 1
-    : column.type === 'text' ? String(row?.[column.key] ?? '')
+    : column.type === 'text' ? cellText(column, row?.[column.key])
       : column.key === '__total__' ? tableNumber(row?.NumeroEventos ?? 0) : tableNumber(row?.[column.key] ?? 0)))
   body.push(columns.map((column) => column.type === 'index' ? ''
     : column.type === 'text' ? 'Total'
@@ -892,18 +914,30 @@ function renderEventsTable(doc, currentY, items, metadata, entityKey = 'Provinci
 function indicatorGroups(items, viasItems) {
   const grouped = new Map(GROUPS.map((group) => [group, []]))
   INDICATORS.forEach((item) => {
+    if (item.key === '__patrimonio__') {
+      grouped.get(item.group).push({ ...item, value: patrimonyTotal(items) })
+      return
+    }
     const value = sum(items, item.key)
     if (has(items, item.key) && value !== 0) grouped.get(item.group).push({ ...item, value })
   })
-  const infrastructure = grouped.get('Afectación a servicios básicos esenciales e infraestructura')
-  const roadCategories = aggregateRoadCategories(viasItems).map((row) => ({
+  // Vías: solo primer, segundo y tercer orden (sin "No definido"), en una columna.
+  const infrastructureName = 'Afectación a servicios básicos esenciales e infraestructura'
+  const roadCategories = aggregateRoadCategories(viasItems, roadKilometersTotal(items))
+    .filter((row) => !isUndefinedRoadCategory(row.label))
+    .map((row) => ({
     key: `via_${row.label}`,
-    ...row,
-    icon: 'metros vias afectados.png',
-    decimal: true,
-  }))
-  infrastructure.unshift(...roadCategories)
-  return GROUPS.map((name) => ({ name, items: grouped.get(name) })).filter((group) => group.items.length)
+      ...row,
+      icon: 'metros vias afectados.png',
+      decimal: true,
+    }))
+  // Columna izquierda: primer, segundo, tercer orden y debajo Km Vías Afectadas.
+  const infrastructure = grouped.get(infrastructureName)
+  const kmIndex = roadCategories.length ? infrastructure.findIndex((item) => item.key === 'AfectadosKilometros') : -1
+  const roadColumn = kmIndex >= 0 ? [...roadCategories, infrastructure[kmIndex]] : roadCategories
+  const others = kmIndex >= 0 ? infrastructure.filter((_, index) => index !== kmIndex) : infrastructure
+  grouped.set(infrastructureName, roadColumnLayout(roadColumn, others))
+  return GROUPS.map((name) => ({ name, items: grouped.get(name) })).filter((group) => group.items.some(Boolean))
 }
 
 function renderIndicator(doc, assets, item, x, y, width) {
@@ -930,7 +964,7 @@ function renderAffectationsSummary(doc, currentY, items, viasItems, assets, meta
         doc.setFillColor(...C.pale); doc.rect(PAGE.left, currentY, PAGE.contentWidth, 5.2, 'F')
         font(doc, 'normal', 9.5, C.navy); doc.text(`${group.name} (continuación)`, PAGE.width / 2, currentY + 3.8, { align: 'center' }); currentY += 5.8
       }
-      renderIndicator(doc, assets, group.items[index], PAGE.left + 2, currentY, width - 2)
+      if (group.items[index]) renderIndicator(doc, assets, group.items[index], PAGE.left + 2, currentY, width - 2)
       if (group.items[index + 1]) renderIndicator(doc, assets, group.items[index + 1], PAGE.left + width + gap, currentY, width - 2)
       currentY += 8.2
     }
@@ -968,7 +1002,7 @@ function renderProvinceDetail(doc, currentY, items, metadata, sectionNumber = '4
     || n(b?.NumeroEventos) - n(a?.NumeroEventos)
   ))
   const body = sorted.map((row, index) => columns.map((column) => column.type === 'index' ? index + 1
-    : column.type === 'text' ? String(row?.[column.key] ?? '') : tableNumber(row?.[column.key] ?? 0, column.type === 'decimal')))
+    : column.type === 'text' ? cellText(column, row?.[column.key]) : tableNumber(row?.[column.key] ?? 0, column.type === 'decimal')))
   body.push(columns.map((column) => column.type === 'index' ? '' : column.type === 'text' ? 'Total' : fmt(sum(items, column.key), column.type === 'decimal')))
   const fixed = 29.5, numericWidth = (PAGE.contentWidth - fixed) / Math.max(columns.length - 2, 1)
   const columnStyles = { 0: { cellWidth: 5.5 }, 1: { cellWidth: 24, halign: 'left', overflow: 'linebreak' } }
@@ -1248,10 +1282,12 @@ function renderGenericTable(doc, currentY, items, options = {}) {
   if (!items.length) return currentY
   const columns = (options.columns || detectColumns(items, options.priority))
     .filter((column) => !options.excludeKeys?.includes(column.key))
+    .filter((column) => !options.excludePattern?.test(`${column.key} ${column.label ?? ''}`))
     .filter((column) => !['number', 'decimal'].includes(column.type) || sum(items, column.key) !== 0)
     .map((column) => options.columnLabels?.[column.key]
       ? { ...column, label: options.columnLabels[column.key] }
       : column)
+    .map((column) => options.shortHeaders ? { ...column, label: shortHeaderLabel(column.label) } : column)
   if (!columns.length) return currentY
   currentY = ensurePageSpace(doc, currentY, 30)
   const body = items.map((row) => columns.map((column) => tableValue(column, row?.[column.key])))
@@ -1309,6 +1345,8 @@ function renderGenericTable(doc, currentY, items, options = {}) {
 
 function renderTemporaryShelterSection(doc, currentY, number, title, items, priority, metadata, action, totalKeys = [], options = {}) {
   if (!items.length) return currentY
+  // Título, párrafo y el inicio de la tabla van juntos en la misma hoja.
+  currentY = ensurePageSpace(doc, currentY, 48)
   currentY = renderSectionTitle(doc, currentY, number, title)
   const shelterCount = items.length
   const introSegments = options.introSegments || (() => {
@@ -1326,6 +1364,7 @@ function renderTemporaryShelterSection(doc, currentY, number, title, items, prio
   currentY = renderGenericTable(doc, currentY, numberedItems, {
     priority: ['__no__', ...priority],
     columns: options.columns,
+    excludePattern: options.excludePattern,
     fontSize: 7,
     vertical: false,
     boldColumns: ['Apertura', 'Cierre', 'fechaImplementacion'],
@@ -1342,12 +1381,55 @@ function renderTemporaryShelterSection(doc, currentY, number, title, items, prio
   return sourceLine(doc, currentY, metadata) + 2
 }
 
+// 4.5 Personas fallecidas: misma tabla que el HTML (columnas del servicio, sin
+// IDs), ubicada antes de la sección 5 de alojamientos temporales.
+function renderDeceasedPeople(doc, currentY, items, metadata) {
+  if (!items.length) return currentY
+  currentY = ensurePageSpace(doc, currentY + 2, 48)
+  currentY = renderSectionTitle(doc, currentY, '4.5', 'Personas Fallecidas')
+  const total = deceasedTotal(items)
+  currentY = renderRichParagraph(doc, currentY, [
+    { text: 'Desde el' },
+    { text: `${metadata.startTitle},`, bold: true },
+    { text: 'los eventos por lluvias han dejado' },
+    { text: `${fmt(total)} ${total === 1 ? 'persona fallecida' : 'personas fallecidas'}:`, bold: true },
+  ], { fontSize: 8.4, lineHeight: 4, estimatedHeight: 6 })
+  const countKey = deceasedCountKey(items)
+  currentY = renderGenericTable(doc, currentY, items.map((row, index) => ({ __no__: index + 1, ...row })), {
+    priority: ['__no__', 'Provincia', 'Canton', 'Parroquia'],
+    excludeKeys: deceasedIdKeys(items),
+    columnLabels: { Canton: 'Cantón' },
+    fontSize: 7,
+    vertical: false,
+    boldColumns: [],
+    columnWidthWeights: { __no__: 0.35, Provincia: 0.8, Descripcion: 2.6, Descripción: 2.6, Evento: 1.3 },
+    total: true,
+    totalKeys: countKey ? [countKey] : [],
+  })
+  return sourceLine(doc, currentY, metadata) + 2
+}
+
+function deceasedIdKeys(items) {
+  return [...new Set(items.flatMap((row) => Object.keys(row || {})))].filter((key) => /id$/i.test(key))
+}
+
+function deceasedCountKey(items) {
+  const keys = [...new Set(items.flatMap((row) => Object.keys(row || {})))].filter((key) => !/fecha|id$/i.test(key))
+  return keys.find((key) => /fallecid/i.test(key)) || keys.find((key) => /^(n[uú]mero|cantidad|total)/i.test(key)) || null
+}
+
+function deceasedTotal(items) {
+  const key = deceasedCountKey(items)
+  return key ? sum(items, key) : items.length
+}
+
 function renderTemporaryShelters(doc, currentY, openItems, closedItems, implementedItems, metadata) {
   currentY = renderTemporaryShelterSection(
     doc, currentY, '5.1', 'Alojamientos Temporales Abiertos', openItems,
     ['Provincia', 'Canton', 'Parroquia', 'Tipo', 'Nombre', 'Apertura', 'Familias', 'Personas'], metadata,
     { singular: 'activado', plural: 'activado' },
     ['Familias', 'Personas'],
+    { excludePattern: /^(lat|lon|lng)/i },
   )
   currentY = renderTemporaryShelterSection(
     doc, currentY + 2, '5.2', 'Alojamientos Temporales Cerrados', closedItems,
@@ -1391,6 +1473,8 @@ function renderAssistanceTable(doc, currentY, items, introSegments, metadata) {
       ? ['ProvinciaID', 'Provincia', 'Provincias', 'CantonID']
       : ['ProvinciaID', 'CantonID'],
     columnLabels: metadata.reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
+    excludePattern: /bono/i,
+    shortHeaders: true,
     total: true,
     fontSize: 5.6,
   })
@@ -1515,7 +1599,7 @@ function renderDeclarationTable(doc, currentY, title, items, columns, colorAlert
     if (column.key === '__no__') return rowIndex + 1
     return ['FechaInicio', 'FechaFinal'].includes(column.key)
       ? (declarationDate(row?.[column.key]) || '--')
-      : String(row?.[column.key] ?? '--')
+      : cellText(column, row?.[column.key] ?? '--')
   }))
   const columnStyles = Object.fromEntries(columns.map((column, index) => [index, {
     cellWidth: column.width,
@@ -1580,7 +1664,7 @@ function renderCoeTable(doc, currentY, items, columns, options = {}) {
     if (column.key === '__no__') return rowIndex + 1
     if (['FechaInicial', 'FechaCierre'].includes(column.key)) return declarationDate(row?.[column.key]) || '--'
     if (column.key === 'PorcentajeActivacion') return `${Number(row?.[column.key]) || 0}%`
-    return String(row?.[column.key] ?? '--')
+    return cellText(column, row?.[column.key] ?? '--')
   }))
   const columnStyles = Object.fromEntries(columns.map((column, index) => [index, { cellWidth: column.width }]))
 
@@ -1897,7 +1981,8 @@ function renderSitrepSignoffs(doc, currentY, analystName, analystEmail, reportNa
 }
 
 function renderProvinceImpactMap(doc, currentY, items, analystName, analystEmail, reportScope = 'national', provinceName = '') {
-  if (!items.length || !has(items, 'ImpactadasPersonas')) return currentY
+  // Sin mapa, la firma igual cierra el SITREP.
+  if (!items.length || !has(items, 'ImpactadasPersonas')) return renderSitrepSignoffs(doc, ensurePageSpace(doc, currentY + 4, 26), analystName, analystEmail)
   doc.addPage('a4', 'portrait')
   currentY = renderSectionTitle(doc, PAGE.top, '9', reportScope === 'provincial'
     ? `Mapa de Personas Impactadas por lluvias en la provincia de ${provinceName}`
@@ -1980,7 +2065,7 @@ export async function buildEventosLluviasPdf({
   eventosMesItems = [], viasCategoriaItems = [], dpaTotals = null, sitrepNumber = null, affectationLevel = null,
   hydrometeorology = null, waterBodiesOverflowed = [], waterBodiesRising = [], alertDeclarations = [], emergencyDeclarations = [],
   nationalCoeItems = [], provincialCoeItems = [], municipalCoeItems = [], parishCoeItems = [],
-  highImpactEvents = [],
+  highImpactEvents = [], personasFallecidasItems = [],
   analystName = '',
   analystEmail = '',
   report24h = false,
@@ -2009,6 +2094,7 @@ export async function buildEventosLluviasPdf({
   currentY = renderProvinceDetail(doc, currentY, items, metadata, report24h ? '4.2' : '4', entityKey, entityLabel)
   if (!report24h) currentY = renderProvinceImpactChart(doc, currentY, items, metadata, entityKey)
   if (!report24h) currentY = renderMonthlySummary(doc, currentY, eventosMesItems, metadata)
+  if (!report24h) currentY = renderDeceasedPeople(doc, currentY, personasFallecidasItems, metadata)
   if (!report24h) currentY = renderTemporaryShelters(doc, currentY, alojamientosItems, alojamientosCerradosItems, alojamientosImplementadosItems, metadata)
   if (!report24h) currentY = renderAssistance(doc, currentY, asistenciaItems, asistenciaSNDGIRDItems, metadata)
   if (!report24h) currentY = renderDeclarations(doc, currentY, alertDeclarations, emergencyDeclarations, nationalCoeItems, provincialCoeItems, municipalCoeItems, parishCoeItems, metadata, reportScope, provinceName)
@@ -2020,6 +2106,5 @@ export async function buildEventosLluviasPdf({
 
 export async function exportEventosLluviasPdf(options) {
   const doc = await buildEventosLluviasPdf(options)
-  const suffix = options?.provinciaId ? `provincia_${options.provinciaId}` : 'todas'
-  doc.save(options?.report24h ? 'reporte_24_horas.pdf' : `sitrep_lluvias_preview_style_${suffix}.pdf`)
+  doc.save(sitrepFileName(options, 'pdf', options?.report24h ? { prefix: 'Reporte_24h' } : {}))
 }

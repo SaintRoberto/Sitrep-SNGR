@@ -3,6 +3,15 @@ export function normalizeHighImpactZone(value) {
   return /^(?:zona\s*)?5\s*[-–—]\s*8$/i.test(zone) ? '8' : zone
 }
 
+function highImpactEventTime(event) {
+  const date = formatHighImpactEventDate(event?.Fecha)
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+  if (!match) return Number.NEGATIVE_INFINITY
+  const time = /(\d{1,2})[:h](\d{2})(?::(\d{2}))?/i.exec(String(event?.Hora ?? ''))
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]),
+    time ? Number(time[1]) : 0, time ? Number(time[2]) : 0, time?.[3] ? Number(time[3]) : 0)
+}
+
 export function groupHighImpactEventsByZone(events = []) {
   const zones = new Map()
   events.forEach((event) => {
@@ -10,6 +19,8 @@ export function groupHighImpactEventsByZone(events = []) {
     if (!zones.has(zone)) zones.set(zone, [])
     zones.get(zone).push(event)
   })
+  // Dentro de cada zona: del evento más reciente al más antiguo (fecha y hora).
+  zones.forEach((zoneEvents) => zoneEvents.sort((left, right) => highImpactEventTime(right) - highImpactEventTime(left)))
   const zoneNumber = (zone) => {
     const match = String(zone).match(/\d+/)
     return match ? Number(match[0]) : Number.POSITIVE_INFINITY

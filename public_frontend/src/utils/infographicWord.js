@@ -4,8 +4,12 @@ import {
 } from 'docx'
 import { ShapeGroupRun, ShapeRun } from 'docx/shapes'
 import { buildMunicipalCoeSummary, uniqueActiveCoeRows } from './coeConfig.js'
+import { implementedShelterCount, shelterLocationText } from './shelterText.js'
+import { declarationBlocks } from './declarationText.js'
+import { reconcileRoadKilometers } from './roadCategorySummary.js'
 import { buildProvinceImpactMap, ECUADOR_PROVINCES, impactColor, impactLegend, provinceImpactValue, provincePathData, shortProvinceLabel } from './impactMap.js'
 import { buildCantonImpactMap, cantonImpactValue, cantonLabelPoint, cantonMapBounds, cantonPathData, cantonProjection, provinceCantons } from './cantonImpactMap.js'
+import { sitrepFileName } from './sitrepFileName.js'
 
 const C = { navy: '1F3C69', dark: '092A5B', blue: '3167B0', pale: 'DDE6F4', orange: 'F17121', red: 'EC1822', gray: '6C7582', white: 'FFFFFF', black: '141920', line: 'CDD6E2' }
 const NONE = Object.fromEntries(['top', 'bottom', 'left', 'right', 'insideHorizontal', 'insideVertical'].map((side) => [side, { style: BorderStyle.NONE, size: 0, color: C.white }]))
@@ -22,7 +26,7 @@ const ICONS = {
   AfectadosPersonas: '04 personas afectadas.png', DamnificadosPersonas: '06 personas damnificadas.png', Fallecidos: '01 persona fallecida.png',
   AfectadosViviendas: 'vivienda afectada.png', DestruidosViviendas: 'vivienda destruida.png', AfectadosPuentes: 'puente afectado.png',
   DestruidosPuentes: 'puente destruido.png', AfectadosKilometros: 'metros vias afectados.png',
-  shelter: 'alojamientos temporales_mtt4.png', families: 'total familias.png', shelteredPeople: 'total personas.png',
+  implementedShelter: 'necesidad alojamiento.png', shelter: 'alojamientos temporales_mtt4.png', families: 'total familias.png', shelteredPeople: 'total personas.png',
 }
 
 function n(value) { const number = Number(String(value ?? 0).replace(',', '.')); return Number.isFinite(number) ? number : 0 }
@@ -130,26 +134,31 @@ async function generateProvinceChart(items) {
     for (let i = 0; i <= 4; i += 1) {
       const y = box.y + box.height - i * box.height / 4
       ctx.strokeStyle = '#d9e1eb'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(box.x, y); ctx.lineTo(box.x + box.width, y); ctx.stroke()
-      chartFont(ctx, 20, false, '#617083'); ctx.textAlign = 'right'; ctx.fillText(fmt(Math.round(maxPeople * i / 4)), box.x - 18, y + 7)
-      ctx.textAlign = 'left'; ctx.fillText(fmt(Math.round(maxEvents * i / 4)), box.x + box.width + 18, y + 7)
+      chartFont(ctx, 20, false, '#617083'); ctx.textAlign = 'right'; ctx.fillText(fmt(Math.round(maxEvents * i / 4)), box.x - 18, y + 7)
+      ctx.textAlign = 'left'; ctx.fillText(fmt(Math.round(maxPeople * i / 4)), box.x + box.width + 18, y + 7)
     }
-    const points = []
+    const points = []; const eventLabels = []
     rows.forEach((row, index) => {
-      const center = box.x + slot * (index + 0.5); const h = row.people / maxPeople * box.height; const top = box.y + box.height - h; const barWidth = Math.max(17, slot * 0.47)
+      const center = box.x + slot * (index + 0.5); const h = row.events / maxEvents * box.height; const top = box.y + box.height - h; const barWidth = Math.max(17, slot * 0.47)
       ctx.fillStyle = '#4778c4'; ctx.fillRect(center - barWidth / 2, top, barWidth, h)
-      const peopleLabel = fmt(row.people); chartFont(ctx, 17, true, '#45628d'); const peopleWidth = Math.max(barWidth + 3, ctx.measureText(peopleLabel).width + 12); const peopleY = Math.min(box.y + box.height - 6, Math.max(box.y + 25, top + 25))
-      ctx.fillStyle = '#e7edf7'; ctx.fillRect(center - peopleWidth / 2, peopleY - 20, peopleWidth, 27); chartFont(ctx, 17, true, '#45628d'); ctx.textAlign = 'center'; ctx.fillText(peopleLabel, center, peopleY)
-      points.push([center, box.y + box.height - row.events / maxEvents * box.height])
+      if (row.events) eventLabels.push({ text: fmt(row.events), center, y: Math.max(box.y + 2, top - 8) })
+      points.push([center, box.y + box.height - row.people / maxPeople * box.height])
       ctx.save(); ctx.translate(center + 5, box.y + box.height + 28); ctx.rotate(-Math.PI / 3); chartFont(ctx, 17, true, '#536176'); ctx.textAlign = 'right'; ctx.fillText(row.label.toUpperCase(), 0, 0); ctx.restore()
     })
     ctx.strokeStyle = '#f26b1d'; ctx.lineWidth = 8; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.beginPath(); points.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke()
-    points.forEach(([x, y], index) => {
+    points.forEach(([x, y]) => {
       ctx.fillStyle = '#f26b1d'; ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill()
-      const eventLabel = fmt(rows[index].events); chartFont(ctx, 19, true, '#9a4b22'); const labelWidth = Math.max(48, ctx.measureText(eventLabel).width + 18); const labelY = Math.max(box.y + 25, y - 24)
-      ctx.fillStyle = '#fbe9dd'; ctx.fillRect(x - labelWidth / 2, labelY - 22, labelWidth, 30); chartFont(ctx, 19, true, '#9a4b22'); ctx.textAlign = 'center'; ctx.fillText(eventLabel, x, labelY)
+      })
+    eventLabels.forEach((label) => { chartFont(ctx, 17, true, '#45628d'); const width = Math.max(44, ctx.measureText(label.text).width + 12); ctx.fillStyle = '#e7edf7'; ctx.fillRect(label.center - width / 2, label.y - 20, width, 27); chartFont(ctx, 17, true, '#45628d'); ctx.textAlign = 'center'; ctx.fillText(label.text, label.center, label.y) })
+    points.forEach(([x, y], index) => {
+      if (!rows[index].people) return
+      const peopleLabel = fmt(rows[index].people); chartFont(ctx, 19, true, '#9a4b22'); const labelWidth = Math.max(48, ctx.measureText(peopleLabel).width + 18); let labelY = Math.max(box.y + 2, y - 24)
+      const eventLabel = eventLabels.find((label) => label.center === x)
+      if (eventLabel && Math.abs(labelY - eventLabel.y) < 30) labelY = eventLabel.y + 32
+      ctx.fillStyle = '#fbe9dd'; ctx.fillRect(x - labelWidth / 2, labelY - 22, labelWidth, 30); chartFont(ctx, 19, true, '#9a4b22'); ctx.textAlign = 'center'; ctx.fillText(peopleLabel, x, labelY)
     })
-    ctx.fillStyle = '#4778c4'; ctx.fillRect(610, 670, 54, 25); chartFont(ctx, 23, false, '#536176'); ctx.textAlign = 'left'; ctx.fillText('Personas impactadas', 684, 691)
-    ctx.strokeStyle = '#f26b1d'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(1160, 682); ctx.lineTo(1220, 682); ctx.stroke(); ctx.fillStyle = '#f26b1d'; ctx.beginPath(); ctx.arc(1190, 682, 8, 0, Math.PI * 2); ctx.fill(); chartFont(ctx, 23, false, '#536176'); ctx.fillText('Nro. de eventos', 1240, 691)
+    ctx.fillStyle = '#4778c4'; ctx.fillRect(610, 670, 54, 25); chartFont(ctx, 23, false, '#536176'); ctx.textAlign = 'left'; ctx.fillText('Nro. de eventos', 684, 691)
+    ctx.strokeStyle = '#f26b1d'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(1160, 682); ctx.lineTo(1220, 682); ctx.stroke(); ctx.fillStyle = '#f26b1d'; ctx.beginPath(); ctx.arc(1190, 682, 8, 0, Math.PI * 2); ctx.fill(); chartFont(ctx, 23, false, '#536176'); ctx.fillText('Personas impactadas', 1240, 691)
   })
 }
 function assistanceSeries(items) { const excluded = new Set(['ProvinciaID', 'Provincia', 'Provincias', 'Familias Beneficiadas', 'Personas Beneficiadas', 'Total Bienes']); const totals = new Map(); items.forEach((row) => Object.entries(row || {}).forEach(([key, value]) => { if (!excluded.has(key) && n(value) > 0) totals.set(key, (totals.get(key) || 0) + n(value)) })); return [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12) }
@@ -203,16 +212,17 @@ function secondaryMetrics(options, assets) {
   return fixedRowTable(metrics.map((metric) => metricCell(options, assets, metric, 1583)), [1583, 1583, 1583, 1583, 1583, 1585], 1070)
 }
 function provinceTable(options) {
-  const rows = options.items.map((row) => [String(row?.Provincia || '').replace(/Santo Domingo de (los|Los) Ts[aá]chilas/i, 'Santo Domingo'), n(row?.Fallecidos), n(row?.EstimadasPersonas), n(row?.EstimadasFamilias), n(row?.EstimadasViviendas), n(row?.ImpactadasPersonas), n(row?.AfectadosViviendas), n(row?.DestruidosViviendas), n(row?.AfectadosKilometros)]).filter((row) => row[0]).sort((a, b) => b[5] - a[5])
-  const data = [['Provincia', 'Fallec.', 'Est. pers.', 'Est. fam.', 'Est. viv.', 'Impact.', 'Viv. afect.', 'Viv. destr.', 'Km vías'], ...rows.map((row) => row.map((value, i) => i === 0 ? value : i === 8 ? fmt(value, true) : fmt(value))), ['Total', ...[1, 2, 3, 4, 5, 6, 7].map((i) => fmt(rows.reduce((total, row) => total + row[i], 0))), fmt(rows.reduce((total, row) => total + row[8], 0), true)]]; const widths = [1050, 450, 500, 500, 500, 600, 500, 500, 400]
-  const maximumImpact = Math.max(1, ...rows.map((row) => row[5]))
+  // Sin columnas de estimaciones (personas, familias y viviendas estimadas).
+  const rows = options.items.map((row) => [String(row?.Provincia || '').replace(/Santo Domingo de (los|Los) Ts[aá]chilas/i, 'Santo Domingo'), n(row?.Fallecidos), n(row?.ImpactadasPersonas), n(row?.AfectadosViviendas), n(row?.DestruidosViviendas), n(row?.AfectadosKilometros)]).filter((row) => row[0]).sort((a, b) => b[2] - a[2])
+  const data = [['Provincia', 'Fallec.', 'Impact.', 'Viv. afect.', 'Viv. destr.', 'Km vías'], ...rows.map((row) => row.map((value, i) => i === 0 ? value : i === 5 ? fmt(value, true) : fmt(value))), ['Total', ...[1, 2, 3, 4].map((i) => fmt(rows.reduce((total, row) => total + row[i], 0))), fmt(rows.reduce((total, row) => total + row[5], 0), true)]]; const widths = [1400, 700, 850, 700, 700, 650]
+  const maximumImpact = Math.max(1, ...rows.map((row) => row[2]))
   const impactFill = (value) => {
     const intensity = Math.max(0, Math.min(1, n(value) / maximumImpact)); const start = [255, 249, 238]; const end = [248, 181, 51]
     return start.map((channel, index) => Math.round(channel + (end[index] - channel) * intensity).toString(16).padStart(2, '0')).join('').toUpperCase()
   }
   return table(data.map((row, ri) => row.map((value, ci) => {
-    const isTotal = ri === data.length - 1; const isImpactBody = ci === 5 && ri > 0 && !isTotal
-    const fill = isTotal ? C.blue : isImpactBody ? impactFill(rows[ri - 1][5]) : ri % 2 ? C.white : 'F1F6FC'
+    const isTotal = ri === data.length - 1; const isImpactBody = ci === 2 && ri > 0 && !isTotal
+    const fill = isTotal ? C.blue : isImpactBody ? impactFill(rows[ri - 1][2]) : ri % 2 ? C.white : 'F1F6FC'
     return cell([p([run(value, { bold: ri === 0 || isTotal, color: isTotal ? C.white : C.black, size: 10 })], { align: ri === 0 || ci ? AlignmentType.CENTER : AlignmentType.LEFT })], { width: widths[ci], fill, margin: 12 })
   })), widths)
 }
@@ -233,6 +243,21 @@ function hydro(options) {
   if (blocks.length === 1) blocks = rawText.split(/(?<=\.)\s+(?=(?:Entre|Adicional(?:mente)?|Durante|Desde|Para|En la región)\b)/i).map((value) => value.trim()).filter(Boolean)
   const descriptions = blocks.map((value) => p([run(value, { size: 16 })], { after: 90 }))
   if (!images.length) return descriptions
+  if (data.type !== 'forecast' && !String(data.detailText || '').trim() && (data.detailParts?.length || data.detailImage)) {
+    // Advertencia gráfica sin capa de texto: recorte de la página 2 (igual que en el SITREP),
+    // con "¿Qué puede pasar?" y "Zonas afectadas" lado a lado junto al mapa.
+    const parts = data.detailParts?.length
+      ? data.detailParts
+      : [{ image: data.detailImage, aspectRatio: data.detailAspectRatio }]
+    const partWidth = Math.floor(7350 / parts.length)
+    const partCells = parts.map((part) => {
+      const size = fittedImageSize(part.aspectRatio, Math.floor(partWidth / 15) - 8, 125)
+      return cell([image(part.image, size.width, size.height)], { width: partWidth, margin: 20, verticalAlign: VerticalAlign.TOP })
+    })
+    const mapSize = fittedImageSize(images[0].aspectRatio, 130, 125)
+    const mapWidth = 9400 - partWidth * parts.length
+    return [table([[...partCells, cell([image(images[0].value, mapSize.width, mapSize.height)], { width: mapWidth, margin: 20, verticalAlign: VerticalAlign.TOP })]], [...parts.map(() => partWidth), mapWidth])]
+  }
   if (data.type !== 'forecast') {
     const size = fittedImageSize(images[0].aspectRatio, 145, 122)
     return [table([[cell(descriptions, { width: 7350, margin: 60, verticalAlign: VerticalAlign.TOP }), cell([image(images[0].value, size.width, size.height)], { width: 2050, margin: 20, verticalAlign: VerticalAlign.TOP })]], [7350, 2050])]
@@ -250,12 +275,9 @@ function hydro(options) {
   return [...descriptions, table([cells], widths)]
 }
 
-function scope(row) { return String(row?.Ambito || row?.Ámbito || row?.Tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() }
-function details(rows) { return [...new Set(rows.map((row) => row?.Observacion || row?.Descripción || row?.Descripcion || [row?.Provincia, row?.Canton, row?.NivelAlerta].filter(Boolean).join(' - ')).filter(Boolean))].join(' ') || 'Sin registros reportados.' }
-function infographicDetails(rows, maximum = 500) { const value = details(rows); return value.length > maximum ? `${value.slice(0, maximum - 3).trim()}...` : value }
 function pageTwoBand(title, width) { return table([[cell([p([run(title, { bold: true, color: C.black, size: 17 })], { align: AlignmentType.CENTER, after: 0 })], { width, fill: C.pale, margin: 42 })]], [width]) }
 function assistanceMetric(value, label, assets, width) { return cell([table([[cell([image(assets.assistanceLogo, 58, 58)], { width: 1100, margin: 10 }), cell([p([run(fmt(value), { bold: true, italics: true, color: C.orange, size: 50 })], { after: 10 }), p([run(label, { bold: true, color: C.navy, size: 15 })], { after: 0 })], { width: width - 1100, margin: 15 })]], [1100, width - 1100])], { width, margin: 35, verticalAlign: VerticalAlign.CENTER }) }
-function shelterMetric(value, label, icon, width) { return cell([image(icon, 58, 58), p([run(fmt(value), { bold: true, italics: true, color: C.orange, size: 51 })], { align: AlignmentType.CENTER, after: 8 }), p([run(label, { bold: true, color: C.navy, size: 15 })], { align: AlignmentType.CENTER, after: 0 })], { width, margin: 30, verticalAlign: VerticalAlign.TOP }) }
+function shelterMetric(value, label, icon, width, extra = []) { return cell([image(icon, 52, 52), p([run(fmt(value), { bold: true, italics: true, color: C.orange, size: 48 })], { align: AlignmentType.CENTER, after: 8 }), p([run(label, { bold: true, color: C.navy, size: 15 })], { align: AlignmentType.CENTER, after: 0 }), ...extra], { width, margin: 30, verticalAlign: VerticalAlign.TOP }) }
 
 function pageOne(options, g, assets) {
   const left = cell([...primaryMetrics(options, assets), table([[cell([image(g.map, 410, 300)], { width: 6400, margin: 0 })]], [6400])], { width: 6400, margin: 20, verticalAlign: VerticalAlign.TOP })
@@ -264,9 +286,10 @@ function pageOne(options, g, assets) {
 }
 function pageTwo(options, g, assets) {
   const sngr = sum(options.asistenciaItems, 'Total Bienes'); const system = sum(options.asistenciaSNDGIRDItems, 'Total Bienes'); const national = uniqueActiveCoeRows(options.nationalCoeItems, ['TipoCOE']); const provincial = uniqueActiveCoeRows(options.provincialCoeItems, ['Provincia']); const municipal = buildMunicipalCoeSummary(options.municipalCoeItems); const parish = uniqueActiveCoeRows(options.parishCoeItems, ['Provincia', 'Canton', 'Parroquia'])
-  const counts = [[national.length, 'COE Nacional'], [provincial.length, 'COE Provinciales'], [municipal.totalActive, 'COE Cantonales'], [parish.length, 'COE Parroquiales']]; const alerts = options.alertDeclarations; const emergencies = options.emergencyDeclarations; const by = (rows, name) => rows.filter((row) => scope(row).includes(name))
-  const declarations = [[by(alerts, 'nac'), 'Declaratoria de alerta roja Nacional', C.red], [by(alerts, 'prov'), 'Declaratorias de alerta roja Provinciales', C.red], [by(alerts, 'cant'), 'Declaratorias de alerta roja Cantonales', C.red], [by(emergencies, 'prov'), 'Declaratorias de Emergencias Provinciales', C.black], [by(emergencies, 'cant'), 'Declaratorias de Emergencias Cantonales', C.black]]
-  const shelters = options.alojamientosItems; const shelterValues = [[shelters.length, 'Total de Alojamientos Activados', assets.icons.shelter], [sum(shelters, 'Familias'), 'Número de Familias Alojadas', assets.icons.families], [sum(shelters, 'Personas'), 'Número de Personas Alojadas', assets.icons.shelteredPeople]]
+  const counts = [[national.length, 'COE Nacional'], [provincial.length, 'COE Provinciales'], [municipal.totalActive, 'COE Cantonales'], [parish.length, 'COE Parroquiales']]
+  // Solo territorios con su fecha (formato de la infografía oficial), sin observaciones.
+  const declarations = declarationBlocks(options.alertDeclarations || [], options.emergencyDeclarations || [])
+  const shelters = options.alojamientosItems; const shelterValues = [[implementedShelterCount(options), 'Total de Alojamientos Implementados', assets.icons.implementedShelter], [shelters.length, 'Total de Alojamientos Activados', assets.icons.shelter], [sum(shelters, 'Familias'), 'Número de Familias Alojadas', assets.icons.families], [sum(shelters, 'Personas'), 'Número de Personas Alojadas', assets.icons.shelteredPeople]]
   const assistance = cell([
     pageTwoBand('ASISTENCIA HUMANITARIA', 7800),
     p([run(`Por eventos producidos por lluvias desde el ${dateText(options.startDate)} a la fecha, la SNGR y el SNDGIRD han entregado asistencia humanitaria a la población afectada, la cual se detalla a continuación:`, { bold: true, size: 16 })], { before: 65, after: 120 }),
@@ -281,17 +304,21 @@ function pageTwo(options, g, assets) {
     fixedRowTable(counts.map(([value, label]) => cell([p([run(fmt(value), { bold: true, italics: true, color: C.black, size: 76 })], { align: AlignmentType.CENTER, after: 8 }), p([run(label, { bold: true, color: C.navy, size: 16 })], { align: AlignmentType.CENTER, after: 0 })], { width: 2000, margin: 15, verticalAlign: VerticalAlign.TOP })), [2000, 2000, 2000, 2000], 1200),
     p([], { after: 90 }),
     pageTwoBand('DECLARATORIAS DE ALERTAS Y EMERGENCIAS', 8000),
-    ...declarations.flatMap(([rows, label, color], index) => [minRowTable([cell([p([run(rows.length, { bold: true, italics: true, color: C.black, size: 72 })], { align: AlignmentType.CENTER, after: 0 })], { width: 700, margin: 20, verticalAlign: VerticalAlign.TOP }), cell([p([run(`${label}:`, { bold: true, color, size: 16 })], { after: 12 }), p([run(infographicDetails(rows), { color: C.black, size: 16 })], { after: 0 })], { width: 7300, fill: C.pale, margin: 55, verticalAlign: VerticalAlign.TOP })], [700, 7300], 760), ...(index < declarations.length - 1 ? [p([], { after: 25 })] : [])]),
+    ...declarations.flatMap((block, index) => [minRowTable([cell([p([run(block.count, { bold: true, italics: true, color: C.black, size: 72 })], { align: AlignmentType.CENTER, after: 0 })], { width: 700, margin: 20, verticalAlign: VerticalAlign.TOP }), cell([p([run(block.title, { bold: true, color: block.alert ? C.red : C.black, size: 16 })], { after: 12 }), p(block.segments.map((segment) => run(segment.text, { bold: Boolean(segment.bold), color: segment.name && block.alert ? C.blue : C.black, size: 14 })), { after: 0 })], { width: 7300, fill: C.pale, margin: 55, verticalAlign: VerticalAlign.TOP })], [700, 7300], 760), ...(index < declarations.length - 1 ? [p([], { after: 25 })] : [])]),
     p([], { after: 90 }),
     pageTwoBand('ALOJAMIENTOS ACTIVOS', 8000),
-    fixedRowTable(shelterValues.map(([value, label, icon]) => shelterMetric(value, label, icon, 2666)), [2666, 2666, 2666], 2050),
-    p([run(shelters.length ? `Alojamientos implementados en ${[...new Set(shelters.map((row) => row?.Provincia).filter(Boolean))].join(', ')}.` : 'Sin alojamientos activos reportados.', { color: C.gray, size: 12 })], { align: AlignmentType.CENTER, before: 45, after: 0 }),
+    // Implementados (tabla 5.3 del SITREP) con la lista de provincias debajo; luego activados, familias y personas.
+    fixedRowTable(shelterValues.map(([value, label, icon], index) => shelterMetric(value, label, icon, index === 0 ? 2600 : 1800, index === 0
+      ? [p([run(shelterLocationText(options), { color: C.gray, size: 11 })], { align: AlignmentType.CENTER, before: 30, after: 0 })]
+      : [])), [2600, 1800, 1800, 1800], 2600),
   ], { width: 8100, margin: 20, verticalAlign: VerticalAlign.TOP })
   return [header(options, 2, assets), table([[assistance, right]], [7900, 8100])]
 }
 
 export async function buildInfographicWord(options = {}) {
   const data = { items: [], tipoLluviasItems: [], asistenciaItems: [], asistenciaSNDGIRDItems: [], alojamientosItems: [], nationalCoeItems: [], provincialCoeItems: [], municipalCoeItems: [], parishCoeItems: [], alertDeclarations: [], emergencyDeclarations: [], ...options }
+  // El SITREP manda: km de vías unificados con los metros, igual que en el SITREP.
+  data.items = reconcileRoadKilometers(data.items || [])
   const [assets, map, donut, province, sngr, system, footerLandscape] = await Promise.all([loadAssets(), generateImpactMap(data), generateEventDonut(data.tipoLluviasItems), generateProvinceChart(data.items), generateAssistanceChart(data.asistenciaItems, '#f17121'), generateAssistanceChart(data.asistenciaSNDGIRDItems, '#559ad3'), generateFooterLandscape()]); const g = { map, donut, province, sngr, system }
   const page = { size: { width: 16838, height: 11906 }, margin: { top: 120, right: 180, bottom: 240, left: 180, header: 0, footer: 50, gutter: 0 } }
   const footer = infographicFooter(footerLandscape)
@@ -300,6 +327,6 @@ export async function buildInfographicWord(options = {}) {
   return new Document({ creator: 'Secretaría Nacional de Gestión de Riesgos', title: 'Infografía SITREP de lluvias editable', description: 'Infografía editable; mapas y gráficas se conservan como imágenes.', sections: [{ properties: { page }, footers: { default: footer }, children: [...pageOne(data, g, assets), pageBreak, ...pageTwo(data, g, assets), endMarker] }] })
 }
 export async function exportInfographicWord(options = {}) {
-  const blob = await Packer.toBlob(await buildInfographicWord(options)); const suffix = options?.provinciaId ? `provincia_${options.provinciaId}` : 'nacional'; const url = URL.createObjectURL(blob); const anchor = window.document.createElement('a')
-  anchor.href = url; anchor.download = `infografia_sitrep_lluvias_editable_${suffix}.docx`; window.document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url)
+  const blob = await Packer.toBlob(await buildInfographicWord(options)); const url = URL.createObjectURL(blob); const anchor = window.document.createElement('a')
+  anchor.href = url; anchor.download = sitrepFileName(options, 'docx', { prefix: 'Infografia_SitRep' }); window.document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url)
 }

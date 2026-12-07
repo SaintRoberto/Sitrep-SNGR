@@ -11,8 +11,12 @@ import { exportProvincialInfographicWord } from './utils/provincialInfographicWo
 import { exportReport24InfographicPdf } from './utils/report24InfographicPdf.js'
 import { exportWaterBodiesPdf } from './utils/waterBodiesPdf.js'
 import { processHydrometeorologyPdf } from './utils/hydrometeorologyPdf.js'
-import { compareSitrepTables, extractSitrepPdf } from './utils/sitrepComparison.js'
-import { aggregateRoadCategories } from './utils/roadCategorySummary.js'
+import HydroBulletinEditor from './HydroBulletinEditor.jsx'
+import { EMPTY_MANUAL_BULLETIN, loadStoredManualBulletin, MANUAL_BULLETIN_STORAGE_KEY } from './utils/manualHydroBulletin.js'
+import { comparisonLabelKey, compareSitrepTables, extractSitrepFile, HIGH_INCREASE_THRESHOLD, summarizeComparisonChanges } from './utils/sitrepComparison.js'
+import { shortHeaderLabel } from './utils/shortLabel.js'
+import { aggregateRoadCategories, isUndefinedRoadCategory, reconcileRoadKilometers, roadKilometersTotal } from './utils/roadCategorySummary.js'
+import { patrimonyTotal } from './utils/patrimony.js'
 import { buildMunicipalCoeSummary, coeActivationClass, uniqueActiveCoeRows } from './utils/coeConfig.js'
 import { groupHighImpactEventsByZone, highImpactEventMetaText, highImpactResponseActionGroups } from './utils/highImpactEvents.js'
 import {
@@ -137,13 +141,9 @@ const DETAIL_COLS = [
   ['__no__', 'No.'],
   ['Provincia', 'Provincia'],
   ['NumeroEventos', 'Nro. Eventos'],
-  ['EstimadasPersonas', 'Personas Estimadas'],
-  ['EstimadasFamilias', 'Familias Estimadas'],
-  ['EstimadasViviendas', 'Viviendas Estimadas'],
   ['Fallecidos', 'Personas Fallecidas'],
   ['Heridos', 'Personas Heridas'],
   ['ImpactadasPersonas', 'Personas Impactadas'],
-  ['Extraviados', 'Personas Extraviadas'],
   ['AfectadosPersonas', 'Personas Afectadas'],
   ['DamnificadosPersonas', 'Personas Damnificadas'],
   ['AfectadosFamilias', 'Familias Afectadas'],
@@ -156,14 +156,41 @@ const DETAIL_COLS = [
   ['DestruidosPrivados', 'Bienes Privados Destruidos'],
   ['AfectadosPublicos', 'Bienes Publicos Afectados'],
   ['DestruidosPublicos', 'Bienes Publicos Destruidos'],
+  ['DestruidosEducativos', 'Centros Educativos Destruidos'],
+  ['AfectadosSalud', 'Centros Salud Afectados'],
+  ['DestruidosSalud', 'Centros Salud Destruidos'],
+  ['AfectadosKilometros', 'Km Vias Afectadas'],
+  ['AfectadosHectareas', 'Hectareas Afectadas'],
+  ['PerdidosHectareas', 'Hectareas Perdidas'],
+  ['QuemadasHectareas', 'Hectareas Quemadas'],
+  ['AfectadosAnimales', 'Animales Afectados'],
+  ['MuertosAnimales', 'Animales Muertos'],
+]
+
+// Indicadores del resumen 4.1 (mismos que el PDF y Word del SITREP): sin
+// impactadas, estimaciones, extraviados, evacuados ni metros de vías.
+const SECTION4_INDICATOR_COLS = [
+  ['Fallecidos', 'Personas Fallecidas'],
+  ['Heridos', 'Personas Heridas'],
+  ['AfectadosPersonas', 'Personas Afectadas'],
+  ['DamnificadosPersonas', 'Personas Damnificadas'],
+  ['AfectadosFamilias', 'Familias Afectadas'],
+  ['DamnificadosFamilias', 'Familias Damnificadas'],
+  ['AfectadosViviendas', 'Viviendas Afectadas'],
+  ['DestruidosViviendas', 'Viviendas Destruidas'],
+  ['AfectadosKilometros', 'Km Vias Afectadas'],
+  ['AfectadosPuentes', 'Puentes Afectados'],
+  ['DestruidosPuentes', 'Puentes Destruidos'],
+  ['AfectadosPrivados', 'Bienes Privados Afectados'],
+  ['DestruidosPrivados', 'Bienes Privados Destruidos'],
+  ['AfectadosPublicos', 'Bienes Publicos Afectados'],
+  ['DestruidosPublicos', 'Bienes Publicos Destruidos'],
+  ['__patrimonio__', 'Patrimonio'],
   ['AfectadosEducativos', 'Centros Educativos Afectados'],
   ['DestruidosEducativos', 'Centros Educativos Destruidos'],
   ['FuncionalEducativos', 'Centros Educativos Funcionales'],
   ['AfectadosSalud', 'Centros Salud Afectados'],
   ['DestruidosSalud', 'Centros Salud Destruidos'],
-  ['Evacuados', 'Evacuados'],
-  ['AfectadosKilometros', 'Km Vias Afectadas'],
-  ['AfectadosMetros', 'Metros Vias Afectadas'],
   ['AfectadosHectareas', 'Hectareas Afectadas'],
   ['PerdidosHectareas', 'Hectareas Perdidas'],
   ['QuemadasHectareas', 'Hectareas Quemadas'],
@@ -204,6 +231,7 @@ const INDICATOR_ICON_FILES = {
   QuemadasHectareas: 'hectareas cob vegetal afectadas2 2.png',
   AfectadosAnimales: 'animales afectados.png',
   MuertosAnimales: 'animales muertos.png',
+  __patrimonio__: 'Infraestructura pública afectada.png',
 }
 
 function getIndicatorIcon(key) {
@@ -234,6 +262,24 @@ const TIPO_LLUVIAS_COLS = [
   ['Colapso_Infraestructura', 'Colapso Infraestructura'],
 ]
 
+// Nombres con los que cada columna aparece en el PDF del SITREP cuando difieren
+// de la etiqueta del HTML.
+const COMPARISON_PDF_ALIASES = {
+  NumeroEventos: ['Nro. de eventos', 'Número de eventos', 'No de Evento', 'No. de Eventos'],
+  AfectadosKilometros: ['Km. Lineales De Vías Afectadas', 'Km Lineales Vías Afectadas', 'Kilómetros Vías Afectadas'],
+  AfectadosMetros: ['Metros Lineales De Vías Afectadas', 'Metros Lineales Afectados'],
+  AfectadosHectareas: ['Ha. Cultivo Afectados', 'Ha. Cultivo con afectación parcial'],
+  PerdidosHectareas: ['Ha. Cultivo Perdidos', 'Ha. Cultivos afectación total o pérdida'],
+  QuemadasHectareas: ['Ha. Quemadas', 'Ha. Cobertura Vegetal Quemada'],
+  AfectadosSalud: ['Centros De Salud Afectados'],
+  DestruidosSalud: ['Centros De Salud Destruidos'],
+  AfectadosEducativos: ['Est. Educativos Afectados', 'Establecimientos Educativos Afectados'],
+  DestruidosEducativos: ['Est. Educativos Destruidos', 'Establecimientos Educativos Destruidos'],
+  FuncionalEducativos: ['Est. Educativos con afectación funcional'],
+  Extraviados: ['Personas Desaparecidas'],
+  Evacuados: ['Personas Evacuadas'],
+}
+
 function comparisonColumn(key, label, aliases = [], type = 'number') {
   return { key, label, aliases: [label, ...aliases], type }
 }
@@ -242,7 +288,7 @@ function comparisonRows(rows, rowKey) {
   const counters = new Map()
   return rows.filter((row) => !row?.__isTotal__).map((row) => {
     const label = String(row?.[rowKey] || '').trim()
-    const normalized = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    const normalized = comparisonLabelKey(label)
     const ordinal = (counters.get(normalized) || 0) + 1
     counters.set(normalized, ordinal)
     return { ...row, __rowPresent: 1, __comparisonKey: `${normalized}#${ordinal}` }
@@ -258,7 +304,8 @@ function comparisonNumericColumns(columns, rows) {
   }).map(([key, label]) => comparisonColumn(
     key,
     label,
-    key === 'NumeroEventos' ? ['Nro. de eventos', 'Número de eventos'] : [],
+    // En el PDF/Word los encabezados largos de asistencia salen abreviados.
+    [...(COMPARISON_PDF_ALIASES[key] || []), shortHeaderLabel(label)],
     /(fecha|apertura|cierre)/i.test(`${key} ${label}`) ? 'date' : 'number',
   ))
 }
@@ -303,8 +350,36 @@ function fallecidosComparisonTable(columns, rows) {
   }
 }
 
+// Columnas fijas en las tablas de comparación: "No." (si existe) y la columna
+// siguiente (provincia/cantón), para no perder de vista la fila al desplazar.
+function comparisonStickyClass(columns, index) {
+  const hasNumber = columns[0]?.key === '__no__'
+  if (hasNumber && index === 0) return 'comparison-sticky comparison-sticky-no'
+  if (index === (hasNumber ? 1 : 0)) {
+    return `comparison-sticky comparison-sticky-entity${hasNumber ? ' after-no' : ''}`
+  }
+  return ''
+}
+
 function formatComparisonValue(value, numeric = true) {
   return numeric ? formatInt(value) : String(value || 'Sin dato')
+}
+
+// Mismo criterio de color para celdas y totales de todas las tablas:
+// sin cambio (blanco), aumentó (verde), mucho incremento (> 300, naranja), se redujo (rojo).
+function comparisonCellClass(comparison) {
+  if (!comparison) return ''
+  if (['same', 'unavailable'].includes(comparison.status)) return 'comparison-cell-same'
+  return `comparison-cell-changed comparison-cell-${comparison.status}${comparison.highIncrease ? ' comparison-cell-high-increase' : ''}`
+}
+
+function comparisonNote(comparison) {
+  if (comparison.status === 'unavailable') return 'Anterior: No identificado'
+  const previous = `Anterior: ${formatComparisonValue(comparison.previous, comparison.numeric)}`
+  if (comparison.status === 'same') return `${previous} · Coincide`
+  if (!comparison.numeric) return `${previous} · Cambió`
+  const delta = `${comparison.delta > 0 ? '+' : ''}${formatInt(comparison.delta)}`
+  return `${previous} · ${delta}${comparison.highIncrease ? ' · Mucho incremento' : ''}`
 }
 
 const EVENT_TYPES = [
@@ -645,11 +720,11 @@ function buildPuntosImportantes(items, analysisRows, tipo, dpaTotals = null, des
   items.forEach((row) => {
     const provincia = String(row?.[entityKey] || '').trim()
     if (!provincia) return
-    const base = n(row.ImpactadasPersonas) || n(row.NumeroEventos)
+    const base = n(row.ImpactadasPersonas)
     byProvincia.set(provincia, (byProvincia.get(provincia) || 0) + base)
   })
 
-  const topProvincias = [...byProvincia.entries()]
+  const topProvincias = [...byProvincia.entries()].filter(([, impactadas]) => impactadas > 0)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 8)
     .map(([provincia]) => provincia)
@@ -664,10 +739,11 @@ function buildPuntosImportantes(items, analysisRows, tipo, dpaTotals = null, des
   }
 }
 
-function buildSection4(columns, rows) {
+function buildSection4(columns, rows, { onlyNonZero = false } = {}) {
   const cards = columns
     .filter(([key]) => key !== '__no__')
     .map(([key, label]) => {
+      if (key === '__patrimonio__') return { key, label, value: patrimonyTotal(rows), icon: getIndicatorIcon(key) }
       const values = rows
         .map((row) => row?.[key])
         .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
@@ -680,6 +756,7 @@ function buildSection4(columns, rows) {
       return { key, label, value: roundedTotal, icon: getIndicatorIcon(key) }
     })
     .filter(Boolean)
+    .filter((card) => !onlyNonZero || card.key === '__patrimonio__' || card.value !== 0)
 
   const nonZero = cards.filter((x) => x.value > 0).sort((a, b) => b.value - a.value)
   const normalizedCards = cards.length ? cards : [{ key: 'sin_datos', label: 'Sin datos', value: 0 }]
@@ -1277,7 +1354,16 @@ function ProvinceMultiSelect({ value, onChange, disabled = false }) {
   )
 }
 
-function App() {
+// El "Reporte por horas" no está disponible para el rol usuario; sí para
+// administradores y las cuentas admin / administrador.
+function canGenerateReport24h(user) {
+  if (!user) return true
+  const username = String(user.nombre_usuario ?? '').trim().toLowerCase()
+  return user.rol === 'administrador' || ['admin', 'administrador'].includes(username)
+}
+
+function App({ user = null }) {
+  const allowReport24h = canGenerateReport24h(user)
   const maxSelectableDateTime = useMemo(() => toDateTimeInputValue(new Date()), [])
   const [tipo, setTipo] = useState('lluvias')
   const [selectedProvinces, setSelectedProvinces] = useState([])
@@ -1294,9 +1380,12 @@ function App() {
   const [waterReportAuthor, setWaterReportAuthor] = useState('')
   const [showWhatsAppModal, setShowWhatsAppModal] = useState(false)
   const [whatsAppCopyStatus, setWhatsAppCopyStatus] = useState('')
+  // Nivel de afectación escrito por el analista; si queda vacío se calcula con la fórmula.
+  const [affectationLevel, setAffectationLevel] = useState('')
   const [analystName, setAnalystName] = useState('')
   const [analystEmail, setAnalystEmail] = useState('')
-  const [desde, setDesde] = useState(() => `${new Date().getFullYear()}-01-01T00:00`)
+  // Inicio del evento El Niño: fecha de inicio por defecto de los SITREP.
+  const [desde, setDesde] = useState('2026-08-29T00:00')
   const [hasta, setHasta] = useState(() => toDateTimeInputValue(new Date()))
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -1327,6 +1416,8 @@ function App() {
   const [hydrometeorologyFile, setHydrometeorologyFile] = useState('')
   const [hydrometeorologyLoading, setHydrometeorologyLoading] = useState(false)
   const hydrometeorologyRequest = useRef(0)
+  const [showHydroEditor, setShowHydroEditor] = useState(false)
+  const [manualBulletin, setManualBulletin] = useState(loadStoredManualBulletin)
   const [comparisonPdf, setComparisonPdf] = useState(null)
   const [comparisonFileName, setComparisonFileName] = useState('')
   const [comparisonPdfLoading, setComparisonPdfLoading] = useState(false)
@@ -1466,6 +1557,28 @@ function App() {
     }
   }
 
+  const onSaveManualBulletin = (draft, data) => {
+    hydrometeorologyRequest.current += 1
+    setManualBulletin(draft)
+    try {
+      localStorage.setItem(MANUAL_BULLETIN_STORAGE_KEY, JSON.stringify(draft))
+    } catch {
+      // Si el navegador no tiene espacio, el boletín se usa igual en esta sesión.
+    }
+    setHydrometeorologyLoading(false)
+    setHydrometeorologyFile('')
+    setHydrometeorology(data)
+    setError('')
+    setShowHydroEditor(false)
+  }
+
+  const onClearManualBulletin = () => {
+    localStorage.removeItem(MANUAL_BULLETIN_STORAGE_KEY)
+    setManualBulletin(null)
+    if (hydrometeorology?.format === 'manual') setHydrometeorology(null)
+    setShowHydroEditor(false)
+  }
+
   const onComparisonPdfFile = async (event) => {
     const input = event.currentTarget
     const file = input.files?.[0] || null
@@ -1477,7 +1590,7 @@ function App() {
     if (!file) return
     setComparisonPdfLoading(true)
     try {
-      const result = await extractSitrepPdf(file)
+      const result = await extractSitrepFile(file)
       if (comparisonRequest.current === requestId) setComparisonPdf(result)
     } catch (err) {
       if (comparisonRequest.current === requestId) {
@@ -1490,7 +1603,7 @@ function App() {
     }
   }
 
-  const items = useMemo(() => responseData?.items ?? [], [responseData])
+  const items = useMemo(() => reconcileRoadKilometers(responseData?.items ?? []), [responseData])
   const reportEntityKey = isProvincialSitrep ? 'Canton' : 'Provincia'
   const reportEntityLabel = isProvincialSitrep ? 'Cantón' : 'Provincia'
   const selectedProvinceName = selectedProvinces[0] || ''
@@ -1577,14 +1690,22 @@ function App() {
     () => buildPuntosImportantes(items, analysisRows, tipo, dpaTotals, desde, hasta, reportEntityKey),
     [items, analysisRows, tipo, dpaTotals, desde, hasta, reportEntityKey]
   )
-  const section4 = useMemo(() => buildSection4(currentDetailCols, detailRows), [currentDetailCols, detailRows])
+  const section4 = useMemo(
+    () => tipo === 'lluvias'
+      ? buildSection4(SECTION4_INDICATOR_COLS, detailRows, { onlyNonZero: true })
+      : buildSection4(currentDetailCols, detailRows),
+    [tipo, currentDetailCols, detailRows]
+  )
   const section41ViasCategoria = useMemo(() => {
-    const ordered = aggregateRoadCategories(viasCategoriaItems)
+    // Sin "No definido": solo primer, segundo y tercer orden. El total es el km del SITREP.
+    const kmTotal = roadKilometersTotal(items)
+    const ordered = aggregateRoadCategories(viasCategoriaItems, kmTotal)
+      .filter((row) => !isUndefinedRoadCategory(row.label))
       .map((row) => ({ categoria: row.label, kilometros: row.value }))
 
-    const total = ordered.reduce((acc, row) => acc + row.kilometros, 0)
+    const total = kmTotal
     return { rows: ordered, total }
-  }, [viasCategoriaItems])
+  }, [viasCategoriaItems, items])
   const detalleAnalisis = useMemo(() => buildDetalleAnalisis(detailRows, reportEntityKey), [detailRows, reportEntityKey])
   const section43Rows = useMemo(() => {
     const sorted = [...eventosMesItems].sort((a, b) => {
@@ -1670,7 +1791,7 @@ function App() {
   const section6ColsFiltered = useMemo(
     () =>
       section6Cols.filter(([key]) => {
-        if (ASSISTANCE_HIDDEN_KEYS.has(key)) return false
+        if (ASSISTANCE_HIDDEN_KEYS.has(key) || /bono/i.test(key)) return false
         if (key === '__no__') return true
 
         const values = section6Rows
@@ -1708,7 +1829,7 @@ function App() {
         'Apertura',
         'Familias',
         'Personas',
-      ]),
+      ]).filter(([key]) => !/^(lat|lon|lng)/i.test(key)),
     [alojamientosItems]
   )
   const section5AlojRowsWithTotals = useMemo(
@@ -1854,7 +1975,7 @@ function App() {
   const section6SNDGIRDColsFiltered = useMemo(
     () =>
       section6SNDGIRDCols.filter(([key]) => {
-        if (ASSISTANCE_HIDDEN_KEYS.has(key)) return false
+        if (ASSISTANCE_HIDDEN_KEYS.has(key) || /bono/i.test(key)) return false
         if (key === '__no__') return true
 
         const values = section6SNDGIRDRows
@@ -1878,13 +1999,6 @@ function App() {
     const geographicLabels = isProvincialSitrep && selectedProvinceName
       ? provinceCantons(selectedProvinceName).map((canton) => canton.name)
       : ECUADOR_PROVINCES.map((province) => province.name)
-    const summaryRows = DETAIL_COLS
-      .filter(([key]) => !['__no__', 'Provincia', 'NumeroEventos'].includes(key))
-      .map(([key, label]) => ({
-        label,
-        value: items.reduce((total, row) => total + n(row?.[key]), 0),
-        __aliases: [label],
-      }))
     const normalizedLocations = new Set(geographicLabels.map((label) => String(label)
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()))
     const assistanceLocation = (row) => {
@@ -1903,8 +2017,10 @@ function App() {
       ...row,
       __comparisonLocation: assistanceLocation(row),
     }))
-    const makeTable = ({ id, number, title, aliases, columns, rows, rowKey = reportEntityKey, mode, headerOccurrence, sectionPageOccurrence, anchorToken, anchorOccurrence }) => ({
+    const makeTable = ({ id, number, title, aliases, columns, rows, rowKey = reportEntityKey, mode, headerOccurrence, sectionPageOccurrence, anchorToken, anchorOccurrence, supplementarySources, knownHeaders }) => ({
       id,
+      knownHeaders,
+      supplementarySources,
       number,
       title,
       mode,
@@ -1923,19 +2039,11 @@ function App() {
       makeTable({
         id: 'eventos-adversos-resumen', number: '3', title: 'Eventos Adversos y Afectaciones - Resumen',
         aliases: ['Eventos Adversos y Afectaciones - Resumen'], columns: section3Cols, rows: section3BaseRows,
+        // Todos los tipos de evento posibles: el PDF puede traer columnas que hoy no están.
+        knownHeaders: tipo === 'lluvias'
+          ? TIPO_LLUVIAS_COLS.filter(([key]) => !['Provincia', 'NumeroEventos'].includes(key)).map(([, label]) => label)
+          : undefined,
       }),
-      {
-        id: 'resumen-afectaciones',
-        number: '4.1',
-        title: 'Eventos Peligrosos y Afectaciones - Resumen',
-        mode: 'summary',
-        sectionAliases: ['Por los eventos detallados en la tabla'],
-        rowKey: 'label',
-        rowLabels: summaryRows.map((row) => row.label),
-        displayColumns: [{ key: 'label', label: 'Indicador' }, { key: 'value', label: 'Valor actual' }],
-        columns: [comparisonColumn('value', 'Valor')],
-        rows: comparisonRows(summaryRows, 'label'),
-      },
       makeTable({
         id: 'detalle-afectaciones', number: '4.2', title: `Detalle de afectaciones por ${reportEntityLabel}`,
         aliases: ['Detalle de afectaciones por'], columns: currentDetailCols, rows: detailRows, mode: 'positioned',
@@ -1954,13 +2062,20 @@ function App() {
         rowKey: '__comparisonLocation',
         mode: 'positioned', headerOccurrence: 'last', sectionPageOccurrence: 'last',
         anchorToken: 'SNDGIRD', anchorOccurrence: 'last',
+        // Los bonos de contingencia no están en la tabla SNDGIRD del PDF sino en la del MTDH.
+        supplementarySources: [{
+          sectionAliases: ['El MTDH ha entregado a la población un total de'],
+          columnKeys: section6SNDGIRDColsFiltered
+            .filter(([key, label]) => /bono/i.test(`${key} ${label}`))
+            .map(([key]) => key),
+        }],
       }),
     ]
   }, [
-    currentDetailCols, detailRows, isProvincialSitrep, items, reportEntityKey, reportEntityLabel,
+    currentDetailCols, detailRows, isProvincialSitrep, reportEntityKey, reportEntityLabel,
     section3BaseRows, section3Cols, section6ColsFiltered, section6Rows,
     section6SNDGIRDColsFiltered, section6SNDGIRDRows, sectionFallecidosOrderedCols,
-    sectionFallecidosRows, selectedProvinceName,
+    sectionFallecidosRows, selectedProvinceName, tipo,
   ])
   const comparisonResult = useMemo(
     () => (isComparison && comparisonPdf && responseData !== null
@@ -2351,7 +2466,7 @@ function App() {
     }
 
     if (format !== 'word' && !isReport24h && !hydrometeorology) {
-      setError('Selecciona y procesa el boletín PDF del INAMHI antes de generar el SITREP.')
+      setError('Carga el boletín PDF del INAMHI o ingrésalo manualmente antes de generar el SITREP.')
       return
     }
 
@@ -2481,7 +2596,7 @@ function App() {
       const provincialExtras = await loadProvincialExtras()
 
       const filteredItems = (data) => filterRowsForScope(data?.items, selectedProvinces, isProvincialSitrep)
-      const reportMainItems = filteredItems(dataMain)
+      const reportMainItems = reconcileRoadKilometers(filteredItems(dataMain))
       const reportTipoItems = filteredItems(dataTipos)
       const reportHighImpactItems = filteredItems(dataEventosAltoImpacto)
       const localHighImpactLimit = Number(highImpactEventCount.trim() || (isReport24h ? 0 : 15))
@@ -2505,9 +2620,14 @@ function App() {
           hasta
         )
         : null
-      const calculatedAffectationLevel = impactLevelNumber(
-        reportMainItems.reduce((total, row) => total + n(row?.ImpactadasPersonas), 0)
-      )
+      // Manda el nivel escrito por el analista; la fórmula solo aplica si el campo está vacío.
+      const typedAffectationLevel = String(affectationLevel ?? '').trim()
+      if (!isReport24h && typedAffectationLevel && !/^[1-5]$/.test(typedAffectationLevel)) {
+        throw new Error('El nivel de afectación debe ser un número entre 1 y 5, o dejarse vacío para calcularlo automáticamente.')
+      }
+      const calculatedAffectationLevel = typedAffectationLevel
+        ? Number(typedAffectationLevel)
+        : impactLevelNumber(reportMainItems.reduce((total, row) => total + n(row?.ImpactadasPersonas), 0))
       const reportOptions = {
         items: reportMainItems,
         tipoLluviasItems: reportTipoItems,
@@ -2574,7 +2694,7 @@ function App() {
       return
     }
     if (!isReport24h && !hydrometeorology) {
-      setError('Selecciona y procesa el boletín PDF del INAMHI antes de generar la infografía.')
+      setError('Carga el boletín PDF del INAMHI o ingrésalo manualmente antes de generar la infografía.')
       return
     }
 
@@ -2588,6 +2708,7 @@ function App() {
         asistenciaItems,
         asistenciaSNDGIRDItems,
         alojamientosItems,
+        alojamientosImplementadosItems,
         dpaTotals,
         alertDeclarations: nivelesAlertaItems,
         emergencyDeclarations: declaratoriasEmergenciaItems,
@@ -2722,19 +2843,30 @@ function App() {
                 />
                 <span>Cuerpos hídricos</span>
               </label>
-              <label className={isReport24h ? 'report-type-option selected' : 'report-type-option'}>
-                <input
-                  type="radio"
-                  name="report-output-type"
-                  value="report-24h"
-                  checked={isReport24h}
-                  onChange={(event) => {
-                    setReportOutputType(event.target.value)
-                    setTipo('lluvias')
-                  }}
-                />
-                <span>Reporte por horas</span>
-              </label>
+              {allowReport24h && (
+                <label className={isReport24h ? 'report-type-option selected' : 'report-type-option'}>
+                  <input
+                    type="radio"
+                    name="report-output-type"
+                    value="report-24h"
+                    checked={isReport24h}
+                    onChange={(event) => {
+                      setReportOutputType(event.target.value)
+                      setTipo('lluvias')
+                    }}
+                  />
+                  <span>Reporte por horas</span>
+                </label>
+              )}
+              {isSitrep && tipo === 'lluvias' && (
+                <button
+                  type="button"
+                  className={hydrometeorology?.format === 'manual' ? 'hydro-editor-open ready' : 'hydro-editor-open'}
+                  onClick={() => setShowHydroEditor(true)}
+                >
+                  {hydrometeorology?.format === 'manual' ? '✔ Boletín INAMHI (manual)' : '✎ Ingresar boletín INAMHI'}
+                </button>
+              )}
             </fieldset>
           )}
 
@@ -2792,7 +2924,7 @@ function App() {
                 <div className="comparison-intro">
                   <div>
                     <strong>Comparación de SITREP</strong>
-                    <span>Carga el PDF anterior y consulta el período actual. Las diferencias se mostrarán únicamente en HTML.</span>
+                    <span>Carga el Word (.docx) del SITREP anterior y consulta el período actual. Las diferencias se mostrarán únicamente en HTML.</span>
                   </div>
                   <label>
                     Alcance
@@ -2948,6 +3080,19 @@ function App() {
                 />
               </label>
 
+              <label>
+                Nivel de afectación (opcional)
+                <input
+                  type="number"
+                  min="1"
+                  max="5"
+                  step="1"
+                  placeholder="Vacío: se calcula automáticamente"
+                  value={affectationLevel}
+                  onChange={(e) => setAffectationLevel(e.target.value)}
+                />
+              </label>
+
             </div>
           )}
 
@@ -2967,13 +3112,15 @@ function App() {
 
           {isComparison && (
             <label className="comparison-upload">
-              SITREP anterior
-              <input type="file" accept="application/pdf,.pdf" onChange={onComparisonPdfFile} disabled={comparisonPdfLoading} />
+              SITREP anterior (Word .docx)
+              <input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={onComparisonPdfFile} disabled={comparisonPdfLoading} />
               <span className="file-status" aria-live="polite">
                 {comparisonPdfLoading
-                  ? 'Leyendo tablas del PDF...'
+                  ? 'Leyendo tablas del archivo...'
                   : comparisonPdf
-                    ? `${comparisonPdf.filename} - ${comparisonPdf.pageCount} página${comparisonPdf.pageCount === 1 ? '' : 's'}`
+                    ? comparisonPdf.kind === 'docx'
+                      ? `${comparisonPdf.filename} - Word, ${comparisonPdf.tableCount} tabla${comparisonPdf.tableCount === 1 ? '' : 's'}`
+                      : `${comparisonPdf.filename} - ${comparisonPdf.pageCount} página${comparisonPdf.pageCount === 1 ? '' : 's'}`
                     : comparisonFileName || 'Ningún archivo seleccionado'}
               </span>
               {comparisonPdfError && <span className="comparison-file-error">{comparisonPdfError}</span>}
@@ -3050,6 +3197,7 @@ function App() {
               <div className="comparison-legend" aria-label="Leyenda de comparación">
                 <span><i className="comparison-legend-same" /> Sin modificación</span>
                 <span><i className="comparison-legend-increased" /> Aumentó</span>
+                <span><i className="comparison-legend-high-increase" /> Mucho incremento (más de {formatInt(HIGH_INCREASE_THRESHOLD)})</span>
                 <span><i className="comparison-legend-decreased" /> Se redujo</span>
               </div>
             </div>
@@ -3057,10 +3205,34 @@ function App() {
             <div className="comparison-sections">
               {comparisonTables.map((section) => {
                 const sectionResults = comparisonResult.rows.filter((row) => row.tableId === section.id)
-                const sectionChanges = sectionResults.filter((row) => !['same', 'unavailable'].includes(row.status))
-                const sectionReductions = sectionResults.filter((row) => ['decreased', 'removed'].includes(row.status)).length
-                const sectionIncreases = sectionResults.filter((row) => ['increased', 'new'].includes(row.status)).length
-                const sectionChangeClass = sectionReductions ? 'has-reductions' : sectionIncreases ? 'has-increases' : ''
+                const sectionSummary = summarizeComparisonChanges(sectionResults)
+                const sectionBadges = (
+                  <span className="comparison-badges">
+                    {sectionSummary.increased > 0 && (
+                      <small className="has-increases" title="Celdas que aumentaron respecto al SITREP anterior">
+                        ▲ {formatInt(sectionSummary.increased)} aumento{sectionSummary.increased === 1 ? '' : 's'}
+                      </small>
+                    )}
+                    {sectionSummary.highIncrease > 0 && (
+                      <small className="has-high-increases" title={`Celdas que aumentaron más de ${HIGH_INCREASE_THRESHOLD}`}>
+                        ▲▲ {formatInt(sectionSummary.highIncrease)} con mucho incremento
+                      </small>
+                    )}
+                    {sectionSummary.decreased > 0 && (
+                      <small className="has-reductions" title="Celdas que disminuyeron respecto al SITREP anterior">
+                        ▼ {formatInt(sectionSummary.decreased)} disminuci{sectionSummary.decreased === 1 ? 'ón' : 'ones'}
+                      </small>
+                    )}
+                    {sectionSummary.changed > 0 && (
+                      <small title="Celdas de texto o fecha que cambiaron">
+                        {formatInt(sectionSummary.changed)} cambio{sectionSummary.changed === 1 ? '' : 's'}
+                      </small>
+                    )}
+                    {!sectionSummary.increased && !sectionSummary.decreased && !sectionSummary.changed && (
+                      <small>Sin diferencias</small>
+                    )}
+                  </span>
+                )
                 const sectionWarning = comparisonResult.warnings.find((warning) => warning.includes(`“${section.title}”`))
                 const currentRowKeys = new Set(section.rows.map((row) => row.__comparisonKey))
                 const removedRowCount = new Set(sectionResults
@@ -3076,19 +3248,18 @@ function App() {
                     <article className="comparison-section" key={section.id}>
                       <div className="block-title comparison-section-title">
                         <span>{section.number}. {section.title}</span>
-                        <small className={sectionChangeClass}>{sectionChanges.length} diferencias</small>
+                        {sectionBadges}
                       </div>
                       {sectionWarning && <p className="comparison-section-warning">{sectionWarning}</p>}
                       {visibleCards.length ? (
                         <div className="summary-grid comparison-summary-grid">
                           {visibleCards.map((row) => {
                             const comparison = comparisonCellMap.get(`${section.id}|${row.__comparisonKey}|Valor`)
-                            const changed = comparison && !['same', 'unavailable'].includes(comparison.status)
                             return (
-                              <div className={comparison ? `comparison-card-${comparison.status}` : 'comparison-card-same'} key={row.__comparisonKey}>
+                              <div className={comparison ? `comparison-card-${comparison.status}${comparison.highIncrease ? ' comparison-card-high-increase' : ''}` : 'comparison-card-same'} key={row.__comparisonKey}>
                                 <span>{row.label}</span>
                                 <strong>{formatInt(row.value)}</strong>
-                                {comparison && <small>Anterior: {formatInt(comparison.previous)}{changed ? ` · Variación: ${comparison.delta > 0 ? '+' : ''}${formatInt(comparison.delta)}` : ' · Coincide'}</small>}
+                                {comparison && <small>{comparisonNote(comparison)}</small>}
                               </div>
                             )
                           })}
@@ -3102,39 +3273,29 @@ function App() {
                   <article className="comparison-section" key={section.id}>
                     <div className="block-title comparison-section-title">
                       <span>{section.number}. {section.title}</span>
-                      <small className={sectionChangeClass}>{sectionChanges.length} diferencias</small>
+                      {sectionBadges}
                     </div>
                     {sectionWarning && <p className="comparison-section-warning">{sectionWarning}</p>}
-                    {removedRowCount > 0 && <p className="comparison-removed-rows">{removedRowCount} fila{removedRowCount === 1 ? '' : 's'} del PDF anterior ya no consta{removedRowCount === 1 ? '' : 'n'} en los datos actuales.</p>}
+                    {removedRowCount > 0 && <p className="comparison-removed-rows">{removedRowCount} fila{removedRowCount === 1 ? '' : 's'} del SITREP anterior ya no consta{removedRowCount === 1 ? '' : 'n'} en los datos actuales.</p>}
                     {section.rows.length ? (
                       <div className="table-wrap comparison-section-table-wrap">
                         <table className="comparison-section-table">
                           <thead>
-                            <tr>{section.displayColumns.map((column) => <th key={`${section.id}-${column.key}`}>{column.label}</th>)}</tr>
+                            <tr>{section.displayColumns.map((column, columnIndex) => (
+                              <th className={comparisonStickyClass(section.displayColumns, columnIndex)} key={`${section.id}-${column.key}`}>{column.label}</th>
+                            ))}</tr>
                           </thead>
                           <tbody>
                             {section.rows.map((row) => {
                               const rowPresence = comparisonCellMap.get(`${section.id}|${row.__comparisonKey}|Registro`)
                               return (
                               <tr className={rowPresence && rowPresence.status !== 'same' ? 'comparison-row-new-record' : ''} key={`${section.id}-${row.__comparisonKey}`}>
-                                {section.displayColumns.map((column) => {
+                                {section.displayColumns.map((column, columnIndex) => {
                                   const comparison = comparisonCellMap.get(`${section.id}|${row.__comparisonKey}|${column.label}`)
-                                  const changed = comparison && !['same', 'unavailable'].includes(comparison.status)
                                   return (
-                                    <td className={changed ? `comparison-cell-changed comparison-cell-${comparison.status}` : comparison ? 'comparison-cell-same' : ''} key={`${row.__comparisonKey}-${column.key}`}>
+                                    <td className={`${comparisonCellClass(comparison)} ${comparisonStickyClass(section.displayColumns, columnIndex)}`.trim()} key={`${row.__comparisonKey}-${column.key}`}>
                                       <span>{formatTableCellValue(column.key, row[column.key]) ?? '0'}</span>
-                                      {comparison && (
-                                        <small>
-                                          Anterior: {comparison.status === 'unavailable' ? 'No identificado' : formatComparisonValue(comparison.previous, comparison.numeric)}
-                                          {comparison.status === 'unavailable'
-                                            ? ''
-                                            : changed
-                                            ? comparison.numeric
-                                              ? ` · ${comparison.delta > 0 ? '+' : ''}${formatInt(comparison.delta)}`
-                                              : ' · Cambió'
-                                            : ' · Coincide'}
-                                        </small>
-                                      )}
+                                      {comparison && <small>{comparisonNote(comparison)}</small>}
                                     </td>
                                   )
                                 })}
@@ -3142,6 +3303,28 @@ function App() {
                               )
                             })}
                           </tbody>
+                          {sectionResults.some((result) => result.isTotal) && (
+                            <tfoot>
+                              <tr className="comparison-total-row">
+                                {section.displayColumns.map((column, columnIndex) => {
+                                  const sticky = comparisonStickyClass(section.displayColumns, columnIndex)
+                                  const isEntityColumn = sticky.includes('comparison-sticky-entity')
+                                  const total = comparisonCellMap.get(`${section.id}|__total__|${column.label}`)
+                                  return (
+                                    <td className={`${comparisonCellClass(total)} ${sticky}`.trim()} key={`${section.id}-total-${column.key}`}>
+                                      {isEntityColumn && <span>Total</span>}
+                                      {total && (
+                                        <>
+                                          <span>{formatTableCellValue(column.key, total.current) ?? '0'}</span>
+                                          <small>{comparisonNote(total)}</small>
+                                        </>
+                                      )}
+                                    </td>
+                                  )
+                                })}
+                              </tr>
+                            </tfoot>
+                          )}
                         </table>
                       </div>
                     ) : <p className="comparison-no-data">Sin registros actuales para esta tabla.</p>}
@@ -3184,6 +3367,7 @@ function App() {
                             <img className="hydrometeorology-detail" src={hydrometeorology.detailImage} alt="Posibles afectaciones y zonas afectadas extraídas de la advertencia" />
                           ) : (
                             <div className="hydrometeorology-text">
+                              {hydrometeorology.title && <p><strong>{hydrometeorology.title}</strong></p>}
                               {hydrometeorology.text.split(/\n\s*\n/).map((paragraph, index) => <p key={`hydro-${index}`}>{paragraph}</p>)}
                             </div>
                           )}
@@ -3916,6 +4100,15 @@ function App() {
               </div>
             )}
           </section>
+        )}
+
+        {showHydroEditor && (
+          <HydroBulletinEditor
+            initialValue={manualBulletin || EMPTY_MANUAL_BULLETIN}
+            onSave={onSaveManualBulletin}
+            onClear={onClearManualBulletin}
+            onClose={() => setShowHydroEditor(false)}
+          />
         )}
 
         {showWhatsAppModal && (

@@ -259,7 +259,8 @@ function DriveAdmin({ token, user }) {
   const [provincialEnabled, setProvincialEnabled] = useState(true)
   const [nationalEnabled, setNationalEnabled] = useState(true)
   const [selectedProvinces, setSelectedProvinces] = useState(() => ECUADOR_PROVINCES.map((province) => province.name))
-  const [desde, setDesde] = useState(() => toDateTimeInput(new Date(new Date().getFullYear(), 0, 1, 0, 0)))
+  // Inicio del evento El Niño: fecha de inicio por defecto de los SITREP.
+  const [desde, setDesde] = useState('2026-08-29T00:00')
   const [hasta, setHasta] = useState(() => toDateTimeInput(new Date()))
 
   const sortedProvinces = [...ECUADOR_PROVINCES].sort((left, right) => left.name.localeCompare(right.name, 'es'))
@@ -408,7 +409,7 @@ export default function AuthApp() {
   return (
     <div className="authenticated-shell">
       <header className="session-bar"><button className="session-brand" onClick={() => setView('reports')}>SITREP <span>Automate</span></button><nav><button className={view === 'reports' ? 'active' : ''} onClick={() => setView('reports')}>Reportes</button>{user.rol === 'administrador' && <><button className={view === 'drive' ? 'active' : ''} onClick={() => setView('drive')}>Generación automática</button><button className={view === 'users' ? 'active' : ''} onClick={() => setView('users')}>Administrar usuarios</button></>}</nav><div className="session-user"><div><strong>{user.nombre} {user.apellido}</strong><span>{user.nombre_usuario}</span></div><button onClick={logout}>Cerrar sesión</button></div></header>
-      {view === 'users' && user.rol === 'administrador' ? <UserAdmin token={token} currentUser={user} /> : view === 'drive' && user.rol === 'administrador' ? <DriveAdmin token={token} user={user} /> : <App />}
+      {view === 'users' && user.rol === 'administrador' ? <UserAdmin token={token} currentUser={user} /> : view === 'drive' && user.rol === 'administrador' ? <DriveAdmin token={token} user={user} /> : <App user={user} />}
     </div>
   )
 }

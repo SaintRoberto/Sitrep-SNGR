@@ -343,17 +343,96 @@ async function processWarning(pdf) {
   }
 }
 
+// La página 2 de la advertencia gráfica es una imagen sin capa de texto y la
+// longitud de las viñetas cambia en cada boletín: los límites del bloque
+// "¿Qué puede pasar? / Zonas afectadas" se detectan por píxeles en lugar de
+// usar porcentajes fijos que cortaban el título o las últimas líneas.
+function findWarningDetailBounds(canvas) {
+  const fallback = { left: 0.025, top: 0.165, right: 0.975, bottom: 0.76 }
+  const scanWidth = 400
+  const scanHeight = Math.max(1, Math.round(canvas.height * scanWidth / canvas.width))
+  const scan = document.createElement('canvas')
+  scan.width = scanWidth
+  scan.height = scanHeight
+  const context = scan.getContext('2d', { willReadFrequently: true })
+  context.drawImage(canvas, 0, 0, scanWidth, scanHeight)
+  const pixels = context.getImageData(0, 0, scanWidth, scanHeight).data
+  const xStart = Math.round(scanWidth * 0.025)
+  const xEnd = Math.round(scanWidth * 0.975)
+  const span = xEnd - xStart
+  const rows = []
+  for (let y = 0; y < scanHeight; y += 1) {
+    let ink = 0; let yellow = 0; let lavender = 0
+    for (let x = xStart; x < xEnd; x += 1) {
+      const offset = (y * scanWidth + x) * 4
+      const r = pixels[offset]; const g = pixels[offset + 1]; const b = pixels[offset + 2]
+      if (r < 235 || g < 235 || b < 235) ink += 1
+      if (r > 200 && g > 150 && b < 110) yellow += 1
+      if (b > 170 && b - r > 25 && b - g > 25 && r > 110) lavender += 1
+    }
+    rows.push({ ink: ink / span, yellow: yellow / span, lavender: lavender / span })
+  }
+
+  // Inicio: primera franja amarilla (título "¿QUÉ PUEDE PASAR?") bajo la cabecera azul.
+  const searchFrom = Math.round(scanHeight * 0.12)
+  let top = rows.findIndex((row, index) => index >= searchFrom && row.yellow > 0.12)
+  if (top < 0) top = rows.findIndex((row, index) => index >= searchFrom && row.ink > 0.02 && row.ink < 0.9)
+  if (top < 0 || top > scanHeight * 0.4) return fallback
+
+  // Fin: recuadro lila de la nota final (o pie de página); se recorta antes y
+  // se retrocede sobre filas en blanco para no dejar margen vacío.
+  let boxStart = rows.findIndex((row, index) => index > top + scanHeight * 0.1 && row.lavender > 0.5)
+  if (boxStart < 0) boxStart = Math.round(scanHeight * 0.86)
+  let bottom = boxStart - 1
+  while (bottom > top && rows[bottom].ink < 0.004) bottom -= 1
+  if (bottom - top < scanHeight * 0.15) return fallback
+
+  const pad = scanHeight * 0.008
+  // Segunda franja amarilla ("ZONAS AFECTADAS"): permite separar los dos bloques.
+  let pillEnd = top
+  while (pillEnd < bottom && rows[pillEnd].yellow > 0.12) pillEnd += 1
+  const secondPill = rows.findIndex((row, index) => index > pillEnd + scanHeight * 0.03 && index < bottom && row.yellow > 0.12)
+  return {
+    left: fallback.left,
+    right: fallback.right,
+    top: Math.max(0, (top - pad) / scanHeight),
+    bottom: Math.min(boxStart / scanHeight, (bottom + pad * 1.5) / scanHeight),
+    split: secondPill > 0 ? Math.max(0, (secondPill - pad) / scanHeight) : null,
+  }
+}
+
+// Divide el detalle en "¿Qué puede pasar?" y "Zonas afectadas" para la
+// infografía, donde se colocan lado a lado y el texto queda legible.
+function warningDetailParts(canvas, bounds) {
+  if (!bounds.split || bounds.split <= bounds.top || bounds.split >= bounds.bottom) return []
+  return [
+    relativeCrop(canvas, { ...bounds, bottom: bounds.split }),
+    relativeCrop(canvas, { ...bounds, top: bounds.split }),
+  ].map((part) => ({ image: part.image, aspectRatio: part.aspectRatio }))
+}
+
 async function processGraphicWarning(pdf, metadata, filename) {
   if (pdf.numPages < 2) throw new Error('La advertencia meteorológica gráfica debe contener al menos dos páginas.')
   const [coverPage, detailPage] = await Promise.all([pdf.getPage(1), pdf.getPage(2)])
   const [cover, detail] = await Promise.all([readPage(coverPage, 2), readPage(detailPage, 2)])
-  const map = relativeCrop(cover.canvas, { left: 0.045, top: 0.315, right: 0.69, bottom: 0.825 })
+  // Mapa completo (incluye el sur de Morona Santiago y Zamora Chinchipe).
+  // Solo se tapa en blanco la tabla de precipitación que cae dentro del recuadro.
+  const mapBox = { left: 0.012, top: 0.298, right: 0.71, bottom: 0.875 }
+  const tableCorner = { left: 0.415, top: 0.705 }
+  const map = relativeCrop(cover.canvas, mapBox)
   const mapContext = map.canvas.getContext('2d')
   mapContext.fillStyle = '#FFFFFF'
-  mapContext.fillRect(map.canvas.width * 0.574, map.canvas.height * 0.667, map.canvas.width, map.canvas.height)
+  mapContext.fillRect(
+    map.canvas.width * (tableCorner.left - mapBox.left) / (mapBox.right - mapBox.left),
+    map.canvas.height * (tableCorner.top - mapBox.top) / (mapBox.bottom - mapBox.top),
+    map.canvas.width,
+    map.canvas.height,
+  )
   map.image = map.canvas.toDataURL('image/png')
   const table = relativeCrop(cover.canvas, { left: 0.415, top: 0.655, right: 0.975, bottom: 0.875 })
-  const detailImage = relativeCrop(detail.canvas, { left: 0.025, top: 0.19, right: 0.975, bottom: 0.714 })
+  const detailBounds = findWarningDetailBounds(detail.canvas)
+  const detailImage = relativeCrop(detail.canvas, detailBounds)
+  const detailParts = warningDetailParts(detail.canvas, detailBounds)
   const detailText = extractGraphicWarningDetail(detail)
   const identity = `${filename} ${metadata?.info?.Title || ''}`
   const number = identity.match(/(?:advertencia[^\d]*)?(\d{1,4})/i)?.[1]
@@ -368,6 +447,7 @@ async function processGraphicWarning(pdf, metadata, filename) {
     mapAspectRatio: map.aspectRatio,
     detailImage: detailImage.image,
     detailAspectRatio: detailImage.aspectRatio,
+    detailParts,
     detailText,
     tableImage: table.image,
     tableAspectRatio: table.aspectRatio,

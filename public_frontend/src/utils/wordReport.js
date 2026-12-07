@@ -1,3 +1,4 @@
+import { shortHeaderLabel } from './shortLabel.js'
 import {
   AlignmentType,
   BorderStyle,
@@ -41,7 +42,9 @@ import {
   projectedCantonPolygons,
   provinceCantons,
 } from './cantonImpactMap.js'
-import { aggregateRoadCategories } from './roadCategorySummary.js'
+import { aggregateRoadCategories, isUndefinedRoadCategory, roadColumnLayout, roadKilometersTotal } from './roadCategorySummary.js'
+import { PATRIMONY_ICON, PATRIMONY_LABEL, patrimonyTotal } from './patrimony.js'
+import { sitrepFileName } from './sitrepFileName.js'
 
 const COLORS = {
   navy: '1F3C69',
@@ -102,48 +105,40 @@ const SINGLE_LINE_DETAIL_KEYS = new Set([
 
 const DETAIL_COLUMNS = [
   ['Provincia', 'Provincia', 'text'], ['NumeroEventos', 'Nro. de eventos', 'number'],
-  ['EstimadasPersonas', 'Personas estimadas', 'number'], ['EstimadasFamilias', 'Familias estimadas', 'number'],
-  ['EstimadasViviendas', 'Viviendas estimadas', 'number'],
   ['Fallecidos', 'Personas fallecidas', 'number'], ['Heridos', 'Personas heridas', 'number'],
-  ['ImpactadasPersonas', 'Personas impactadas', 'number'], ['Extraviados', 'Personas extraviadas', 'number'],
+  ['ImpactadasPersonas', 'Personas impactadas', 'number'],
   ['AfectadosPersonas', 'Personas afectadas', 'number'], ['DamnificadosPersonas', 'Personas damnificadas', 'number'],
   ['AfectadosFamilias', 'Familias afectadas', 'number'], ['DamnificadosFamilias', 'Familias damnificadas', 'number'],
   ['AfectadosViviendas', 'Viviendas afectadas', 'number'], ['DestruidosViviendas', 'Viviendas destruidas', 'number'],
   ['AfectadosPuentes', 'Puentes afectados', 'number'], ['DestruidosPuentes', 'Puentes destruidos', 'number'],
   ['AfectadosPrivados', 'Bienes privados afectados', 'number'], ['DestruidosPrivados', 'Bienes privados destruidos', 'number'],
   ['AfectadosPublicos', 'Bienes públicos afectados', 'number'], ['DestruidosPublicos', 'Bienes públicos destruidos', 'number'],
-  ['AfectadosEducativos', 'Centros educativos afectados', 'number'], ['DestruidosEducativos', 'Centros educativos destruidos', 'number'],
-  ['FuncionalEducativos', 'Centros educativos funcionales', 'number'], ['AfectadosSalud', 'Centros de salud afectados', 'number'],
-  ['DestruidosSalud', 'Centros de salud destruidos', 'number'], ['Evacuados', 'Evacuados', 'number'],
-  ['AfectadosKilometros', 'Km vías afectadas', 'decimal'], ['AfectadosMetros', 'Metros vías afectadas', 'decimal'],
+  ['DestruidosEducativos', 'Centros educativos destruidos', 'number'],
+  ['AfectadosSalud', 'Centros de salud afectados', 'number'],
+  ['DestruidosSalud', 'Centros de salud destruidos', 'number'],
+  ['AfectadosKilometros', 'Km vías afectadas', 'decimal'],
   ['AfectadosHectareas', 'Hectáreas afectadas', 'decimal'], ['PerdidosHectareas', 'Hectáreas perdidas', 'decimal'],
   ['QuemadasHectareas', 'Hectáreas quemadas', 'decimal'], ['AfectadosAnimales', 'Animales afectados', 'number'],
   ['MuertosAnimales', 'Animales muertos', 'number'],
 ].map(([key, label, type]) => ({ key, label, type, singleLine: SINGLE_LINE_DETAIL_KEYS.has(key) }))
 
 const INDICATORS = [
-  ['ImpactadasPersonas', 'Personas Impactadas', 'Afectación a Personas', 'total personas.png'],
-  ['EstimadasPersonas', 'Personas Estimadas', 'Afectación a Personas', 'total personas.png'],
-  ['EstimadasFamilias', 'Familias Estimadas', 'Afectación a Personas', '05 familias afectadas.png'],
-  ['EstimadasViviendas', 'Viviendas Estimadas', 'Afectación a Viviendas', 'vivienda afectada.png'],
-  ['Extraviados', 'Personas Extraviadas', 'Afectación a Personas', '03 personas desaparecidas2.png'],
   ['Fallecidos', 'Personas Fallecidas', 'Afectación a Personas', '01 persona fallecida.png'],
   ['Heridos', 'Personas Heridas', 'Afectación a Personas', '02 personas heridas.png'],
   ['AfectadosPersonas', 'Personas Afectadas', 'Afectación a Personas', '04 personas afectadas.png'],
   ['DamnificadosPersonas', 'Personas Damnificadas', 'Afectación a Personas', '06 personas damnificadas.png'],
   ['AfectadosFamilias', 'Familias Afectadas', 'Afectación a Personas', '05 familias afectadas.png'],
   ['DamnificadosFamilias', 'Familias Damnificadas', 'Afectación a Personas', '07 familias damnificadas.png'],
-  ['Evacuados', 'Evacuados', 'Afectación a Personas', 'personas evacuadas.png'],
   ['AfectadosViviendas', 'Viviendas Afectadas', 'Afectación a Viviendas', 'vivienda afectada.png'],
   ['DestruidosViviendas', 'Viviendas Destruidas', 'Afectación a Viviendas', 'vivienda destruida.png'],
   ['AfectadosKilometros', 'Km Vías Afectadas', 'Afectación a servicios básicos esenciales e infraestructura', 'metros vias afectados.png', true],
-  ['AfectadosMetros', 'Metros Vías Afectadas', 'Afectación a servicios básicos esenciales e infraestructura', 'metros vias afectados.png', true],
   ['AfectadosPuentes', 'Puentes Afectados', 'Afectación a servicios básicos esenciales e infraestructura', 'puente afectado.png'],
   ['DestruidosPuentes', 'Puentes Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'puente destruido.png'],
   ['AfectadosPrivados', 'Bienes Privados Afectados', 'Afectación a servicios básicos esenciales e infraestructura', 'bienes privados afectados3.png'],
   ['DestruidosPrivados', 'Bienes Privados Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'bienes privados destruidos.png'],
   ['AfectadosPublicos', 'Bienes Públicos Afectados', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública afectada.png'],
   ['DestruidosPublicos', 'Bienes Públicos Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública destruida.png'],
+  ['__patrimonio__', PATRIMONY_LABEL, 'Afectación a servicios básicos esenciales e infraestructura', PATRIMONY_ICON],
   ['AfectadosEducativos', 'Centros Educativos Afectados', 'Infraestructura sectorial', 'establecimiento educativo afectado.png'],
   ['DestruidosEducativos', 'Centros Educativos Destruidos', 'Infraestructura sectorial', 'establecimiento educativo destruido.png'],
   ['FuncionalEducativos', 'Centros Educativos Funcionales', 'Infraestructura sectorial', 'educacion_mtt5.png'],
@@ -249,7 +244,16 @@ function reportDateOnly(value) {
   return `${parsed.getUTCFullYear()}-${String(parsed.getUTCMonth() + 1).padStart(2, '0')}-${String(parsed.getUTCDate()).padStart(2, '0')}`
 }
 
+// En las tablas, el nombre largo de Santo Domingo de los Tsáchilas se abrevia.
+function abbreviateProvinceName(value) {
+  const text = String(value ?? '')
+  const plain = text.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase()
+  if (!/^santo domingo( de los tsachilas)?$/.test(plain)) return text
+  return text === text.toUpperCase() ? 'STO DOMINGO' : 'Sto Domingo'
+}
+
 function tableValue(column, raw, row, rowIndex) {
+  if (/^provincias?$/i.test(column?.key ?? '')) return abbreviateProvinceName(column.format ? column.format(raw, row, rowIndex) : raw)
   if (isDateColumn(column)) return column.format ? column.format(raw, row, rowIndex) : reportDate(raw)
   if ((column?.integer || ['number', 'decimal'].includes(column?.type)) && n(raw) === 0) return '-'
   if (column?.integer) return fmtInteger(raw)
@@ -271,6 +275,8 @@ function periodMetadata(publishedAt, sitrepNumber, startDate, endDate) {
     startTitle,
     startNumeric: start.toLocaleString('es-EC', numericOptions),
     endNumeric: end.toLocaleString('es-EC', numericOptions),
+    startDateOnly: start.toLocaleDateString('es-EC', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+    endDateOnly: sourceDate,
     title: `${sitrepNumber ? `SitRep ${sitrepNumber}` : 'SitRep'} – Lluvias con incidencia del Evento El Niño, del ${startTitle} a la fecha`,
     coverage: `Este informe cubre el período desde el ${start.toLocaleString('es-EC', numericOptions)} hasta el ${end.toLocaleString('es-EC', numericOptions)}`,
     source: `Fuente: Unidades de Monitoreo SNGR - Instituciones del SNDGIRD. ${sourceDate} - ${sourceTime}`,
@@ -683,7 +689,7 @@ function importantPoints({ items, tipoLluviasItems, asistenciaItems, eventosMesI
   }
   const entityKey = reportScope === 'provincial' ? 'Canton' : 'Provincia'
   const top = items.map((row) => ({ provincia: String(row?.[entityKey] || '').trim(), impactadas: n(row?.ImpactadasPersonas), eventos: n(row?.NumeroEventos) }))
-    .filter((row) => row.provincia && (row.impactadas || row.eventos)).sort((a, b) => b.impactadas - a.impactadas || b.eventos - a.eventos).slice(0, 8)
+    .filter((row) => row.provincia && row.impactadas > 0).sort((a, b) => b.impactadas - a.impactadas || b.eventos - a.eventos).slice(0, 8)
   if (top.length) points.push([[`Durante el período seleccionado, los ${reportScope === 'provincial' ? 'cantones' : 'territorios'} con mayor impacto a la población son: `, false], [`${top.map((row) => row.provincia).join(', ')}.`, true]])
   const monthlyRows = eventosMesItems.map((row) => ({
     month: String(row?.mes || '').trim(),
@@ -717,17 +723,29 @@ function importantPoints({ items, tipoLluviasItems, asistenciaItems, eventosMesI
 function indicatorGroups(items, viasItems) {
   const grouped = new Map(GROUPS.map((group) => [group, []]))
   INDICATORS.forEach((item) => {
+    if (item.key === '__patrimonio__') {
+      grouped.get(item.group).push({ ...item, value: patrimonyTotal(items) })
+      return
+    }
     const value = sum(items, item.key)
     if (has(items, item.key) && value !== 0) grouped.get(item.group).push({ ...item, value })
   })
-  const infrastructure = grouped.get('Afectación a servicios básicos esenciales e infraestructura')
-  const roadCategories = aggregateRoadCategories(viasItems).map((row) => ({
-    ...row,
-    icon: 'metros vias afectados.png',
-    decimal: true,
-  }))
-  infrastructure.unshift(...roadCategories)
-  return GROUPS.map((name) => ({ name, items: grouped.get(name) })).filter((group) => group.items.length)
+  // Vías: solo primer, segundo y tercer orden (sin "No definido"), en una columna.
+  const infrastructureName = 'Afectación a servicios básicos esenciales e infraestructura'
+  const roadCategories = aggregateRoadCategories(viasItems, roadKilometersTotal(items))
+    .filter((row) => !isUndefinedRoadCategory(row.label))
+    .map((row) => ({
+      ...row,
+      icon: 'metros vias afectados.png',
+      decimal: true,
+    }))
+  // Columna izquierda: primer, segundo, tercer orden y debajo Km Vías Afectadas.
+  const infrastructure = grouped.get(infrastructureName)
+  const kmIndex = roadCategories.length ? infrastructure.findIndex((item) => item.key === 'AfectadosKilometros') : -1
+  const roadColumn = kmIndex >= 0 ? [...roadCategories, infrastructure[kmIndex]] : roadCategories
+  const others = kmIndex >= 0 ? infrastructure.filter((_, index) => index !== kmIndex) : infrastructure
+  grouped.set(infrastructureName, roadColumnLayout(roadColumn, others))
+  return GROUPS.map((name) => ({ name, items: grouped.get(name) })).filter((group) => group.items.some(Boolean))
 }
 
 function declarationDate(value) {
@@ -1050,11 +1068,13 @@ function addGenericTable(children, items, priority = [], total = false, options 
   if (!items.length) return
   const columns = (options.columns || detectColumns(items, priority))
     .filter((column) => !options.excludeKeys?.includes(column.key))
+    .filter((column) => !options.excludePattern?.test(`${column.key} ${column.label ?? ''}`))
     .map((column) => ({
       ...column,
       ...(options.columnLabels?.[column.key] ? { label: options.columnLabels[column.key] } : {}),
       ...(options.horizontalKeys?.includes(column.key) ? { horizontal: true } : {}),
     }))
+    .map((column) => options.shortHeaders ? { ...column, label: shortHeaderLabel(column.label) } : column)
   const rows = [...items]
   const totalKeys = new Set(options.totalKeys || [])
   if (total) {
@@ -1073,18 +1093,24 @@ function addGenericTable(children, items, priority = [], total = false, options 
 
 function buildHeader(assets, publishedAt) {
   const publication = publishedAt.toLocaleDateString('es-EC', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-  const time = publishedAt.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' })
+  const time = publishedAt.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
   const left = new Paragraph({ children: [new ImageRun({ type: 'png', data: assets.headerLogo, transformation: { width: 136, height: 69 } })] })
-  const right = new Paragraph({
-    alignment: AlignmentType.RIGHT,
-    children: [
-      textRun('Secretaría Nacional\nDe Gestión de Riesgos\nDirección de Monitoreo de Eventos Adversos', true, { size: 18, color: '273191' }),
-      textRun(`\nFecha y hora de publicación: ${publication} - ${time} / Página `, false, { size: 10, color: '9B9B9B' }),
-      PageNumber.CURRENT, textRun(' de ', false, { size: 10, color: '9B9B9B' }), PageNumber.TOTAL_PAGES,
-    ],
-  })
+  const title = (text) => new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { after: 0 }, children: [textRun(text, true, { size: 18, color: '273191' })] })
+  const dateRun = (text) => new TextRun({ text, font: FONT, size: 13 })
+  const right = [
+    title('Secretaría Nacional De Gestión de Riesgos'),
+    title('Dirección de Monitoreo de Eventos Adversos'),
+    new Paragraph({
+      alignment: AlignmentType.RIGHT,
+      children: [
+        dateRun(`Fecha y hora de publicación: ${publication} - ${time} / página `),
+        new TextRun({ children: [PageNumber.CURRENT], font: FONT, size: 13 }), dateRun(' de '),
+        new TextRun({ children: [PageNumber.TOTAL_PAGES], font: FONT, size: 13 }),
+      ],
+    }),
+  ]
   return new Header({ children: [new Table({
-    rows: [new TableRow({ children: [tableCell([left], { width: 3200 }), tableCell([right], { width: 6550 })] })],
+    rows: [new TableRow({ children: [tableCell([left], { width: 3200 }), tableCell(right, { width: 6550 })] })],
     width: { size: CONTENT_WIDTH_DXA, type: WidthType.DXA }, columnWidths: [3200, 6550], layout: TableLayoutType.FIXED,
     borders: Object.fromEntries(['top', 'bottom', 'left', 'right', 'insideHorizontal', 'insideVertical'].map((side) => [side, { style: BorderStyle.NONE, size: 0, color: COLORS.white }])),
   })] })
@@ -1268,6 +1294,12 @@ function hydrometeorologyContent(data) {
       alignment: AlignmentType.JUSTIFIED,
       spacing: { before: 0, after: 55, line: 225 },
     }))
+  if (data.title) {
+    textParagraphs.unshift(new Paragraph({
+      children: [textRun(data.title, true, { size: 17, color: COLORS.navy })],
+      spacing: { before: 0, after: 70 },
+    }))
+  }
 
   const mapSize = fittedImageSize(data.mapAspectRatio, data.detailImage ? 185 : 235, data.detailImage ? 207 : 370)
   const temperatureTableSize = fittedImageSize(data.tableAspectRatio, data.detailImage ? 170 : 360, data.detailImage ? 85 : 175)
@@ -1336,11 +1368,71 @@ function hydrometeorologyContent(data) {
   return [title, layout, new Paragraph({ spacing: { after: 90 } })]
 }
 
+function sitrepSignoffs(analystName, analystEmail, reportName = 'SitRep') {
+  const boxes = [
+    {
+      title: `${reportName} elaborado por:`,
+      lines: [
+        `Nombre: ${String(analystName || '').trim() || 'Pendiente de ingresar'}`,
+        `Correo electrónico: ${String(analystEmail || '').trim() || 'Pendiente de ingresar'}`,
+        'Teléfono: 04 2593500 ext. 1602',
+      ],
+    },
+    {
+      title: `${reportName} aprobado por:`,
+      lines: [
+        'Nombre: Stalin Jiménez - Director de Monitoreo de Eventos Adversos',
+        'Correo electrónico: director.monitoreo@gestionderiesgos.gob.ec',
+        'Teléfono: 04 2593500 ext. 1602',
+      ],
+    },
+  ]
+  const gap = 900
+  const boxWidth = Math.floor((CONTENT_WIDTH_DXA - gap) / 2)
+  const box = (item) => new TableCell({
+    width: { size: boxWidth, type: WidthType.DXA },
+    borders: BORDERLESS,
+    margins: { top: 0, bottom: 0, left: 80, right: 80 },
+    children: [
+      new Paragraph({
+        children: [textRun(item.title, false, { italics: true, size: 15 })],
+        alignment: AlignmentType.CENTER,
+        spacing: { before: 0, after: 20 },
+        keepNext: true,
+      }),
+      ...item.lines.map((line, index) => new Paragraph({
+        children: [textRun(line, false, { size: 14 })],
+        // La primera línea va sobre la franja gris, como en el PDF.
+        shading: index === 0 ? { fill: 'D9D9D9', type: ShadingType.CLEAR, color: 'auto' } : undefined,
+        spacing: { before: 0, after: 20 },
+        keepNext: index < item.lines.length - 1,
+      })),
+    ],
+  })
+  const spacer = new TableCell({ width: { size: gap, type: WidthType.DXA }, borders: BORDERLESS, children: [new Paragraph({ children: [] })] })
+  return [
+    new Paragraph({
+      children: [textRun('SitRep generado por la Dirección de Monitoreo de Eventos Adversos de la Secretaría Nacional de Gestión de Riesgos.', true, { size: 15 })],
+      alignment: AlignmentType.CENTER,
+      spacing: { before: 120, after: 160 },
+      keepNext: true,
+    }),
+    new Table({
+      rows: [new TableRow({ cantSplit: true, children: [box(boxes[0]), spacer, box(boxes[1])] })],
+      width: { size: CONTENT_WIDTH_DXA, type: WidthType.DXA },
+      columnWidths: [boxWidth, gap, boxWidth],
+      layout: TableLayoutType.FIXED,
+      borders: BORDERLESS,
+    }),
+  ]
+}
+
 export async function buildEventosLluviasWord({
   items = [], tipoLluviasItems = [], asistenciaItems = [], asistenciaSNDGIRDItems = [], alojamientosItems = [], alojamientosCerradosItems = [], alojamientosImplementadosItems = [],
   eventosMesItems = [], viasCategoriaItems = [], dpaTotals = null, sitrepNumber = null, affectationLevel = null,
   hydrometeorology = null, waterBodiesOverflowed = [], waterBodiesRising = [], alertDeclarations = [], emergencyDeclarations = [],
   nationalCoeItems = [], provincialCoeItems = [], municipalCoeItems = [], parishCoeItems = [], highImpactEvents = [],
+  personasFallecidasItems = [],
   analystName = '', analystEmail = '', publishedAt = new Date(), startDate = null, endDate = null, assetBaseUrl = null,
   report24h = false,
   reportScope = 'national',
@@ -1350,7 +1442,7 @@ export async function buildEventosLluviasWord({
   const entityKey = reportScope === 'provincial' ? 'Canton' : 'Provincia'
   const entityLabel = reportScope === 'provincial' ? 'Cantón' : 'Provincia'
   const groups = indicatorGroups(items, viasCategoriaItems)
-  const iconNames = [...new Set(groups.flatMap((group) => group.items.map((item) => item.icon)).filter(Boolean))]
+  const iconNames = [...new Set(groups.flatMap((group) => group.items.map((item) => item?.icon)).filter(Boolean))]
   const [headerLogo, footer, ...iconData] = await Promise.all([
     imageData(assetUrl('sitrep-template', 'republica-ecuador.png', assetBaseUrl)),
     imageData(assetUrl('sitrep-template', 'footer-institucional.png', assetBaseUrl)),
@@ -1391,7 +1483,7 @@ export async function buildEventosLluviasWord({
       ['Al cierre de este informe, las Unidades de Monitoreo de la SNGR han identificado: ', false],
       [`${fmt(waterBodiesRising.length)} cuerpos hídricos con tendencia a subir de nivel`, true], [' y ', false],
       [`${fmt(waterBodiesOverflowed.length)} cuerpos hídricos desbordados.`, true],
-    ]))
+    ], { keepNext: true }))
     const waterColumns = [
       { key: '__no__', label: 'No.', format: (_value, _row, index) => index + 1 },
       { key: 'Provincia', label: 'Provincia', type: 'text' }, { key: 'Canton', label: 'Cantón', type: 'text' },
@@ -1449,7 +1541,7 @@ export async function buildEventosLluviasWord({
   if (tipoLluviasItems.length && sum(tipoLluviasItems, 'NumeroEventos')) {
     children.push(sectionTitle('3', 'Eventos Adversos y Afectaciones - Resumen'))
     children.push(paragraphFromSegments([
-      [`Desde el ${metadata.startNumeric} hasta el ${metadata.endNumeric}, por lluvias se registraron un total de `, false],
+      [`Desde el ${metadata.startDateOnly} hasta el ${metadata.endDateOnly}, por lluvias se registraron un total de `, false],
       [`${fmt(sum(tipoLluviasItems, 'NumeroEventos'))} eventos adversos, `, true], ['distribuidos de la siguiente manera:', false],
     ]))
     const eventRows = [...tipoLluviasItems]
@@ -1513,7 +1605,7 @@ export async function buildEventosLluviasWord({
   if (items.length && detailColumns.length > 2) {
     children.push(sectionTitle(report24h ? '4.2' : '4', `Detalle de afectaciones por ${reportScope === 'provincial' ? 'cantones' : 'provincias'}`))
     const sorted = [...items].sort((a, b) => n(b?.ImpactadasPersonas) - n(a?.ImpactadasPersonas) || n(b?.NumeroEventos) - n(a?.NumeroEventos))
-    const top = sorted.slice(0, 4)
+    const top = sorted.filter((row) => n(row?.ImpactadasPersonas) > 0).slice(0, 4)
     if (top.length) children.push(paragraphFromSegments([
       [`Los ${reportScope === 'provincial' ? 'cantones' : 'territorios'} con mayor impacto a la población son: `, false],
       [top.map((row) => `${row?.[entityKey]} con ${fmt(row.ImpactadasPersonas)} personas impactadas en ${fmt(row.NumeroEventos)} eventos`).join('; ') + '.', true],
@@ -1522,7 +1614,7 @@ export async function buildEventosLluviasWord({
     addTable(children, dataTable(detailColumns, sorted, {
       widths: detailTableWidths(detailColumns, sorted),
       totalRowIndex: sorted.length - 1,
-      fontSize: 9,
+      fontSize: 11,
       headerFontSize: 12,
       verticalHeaders: verticalDataHeader,
       headerMargins: { top: 35, bottom: 35, left: 25, right: 25 },
@@ -1531,7 +1623,6 @@ export async function buildEventosLluviasWord({
     children.push(sourceLine(metadata, '. Nota: Personas impactadas incluye personas afectadas y damnificadas.'))
 
     if (!report24h) {
-      children.push(subsectionTitle(`Número de eventos vs Personas Impactadas por ${reportScope === 'provincial' ? 'cantón' : 'provincia'}`, COLORS.gray))
       const provinceChartRows = [...items]
         .map((row) => ({ label: reportScope === 'provincial' ? String(row?.Canton || '').trim() : provinceChartLabel(row?.Provincia), events: n(row?.NumeroEventos), people: n(row?.ImpactadasPersonas) }))
         .filter((row) => row.label && (row.events || row.people))
@@ -1631,17 +1722,44 @@ export async function buildEventosLluviasWord({
   const addShelter = (number, title, shelterItems, priority, action, totalKeys = [], options = {}) => {
     if (!shelterItems.length) return
     children.push(sectionTitle(number, title))
-    children.push(paragraphFromSegments(options.introSegments || [['Desde el ', false], [`${metadata.startTitle}, `, true], [`se han ${action} `, false], [`${fmt(shelterItems.length)} alojamientos temporales.`, true]]))
+    children.push(paragraphFromSegments(options.introSegments || [['Desde el ', false], [`${metadata.startTitle}, `, true], [`se han ${action} `, false], [`${fmt(shelterItems.length)} alojamientos temporales.`, true]], { keepNext: true }))
     const numberedItems = shelterItems.map((row, index) => ({ __no__: index + 1, ...row }))
     addGenericTable(children, numberedItems, ['__no__', ...priority], totalKeys.length > 0, {
       totalKeys,
       columns: options.columns,
+      excludePattern: options.excludePattern,
       widths: shelterTableWidths,
     })
     children.push(sourceLine(metadata))
   }
+  // 4.5 Personas fallecidas: misma tabla que el HTML (sin columnas de ID), antes de la 5.1.
+  if (!report24h && personasFallecidasItems.length) {
+    const deceasedKeys = [...new Set(personasFallecidasItems.flatMap((row) => Object.keys(row || {})))]
+    const deceasedCountKey = deceasedKeys.filter((key) => !/fecha|id$/i.test(key)).find((key) => /fallecid/i.test(key))
+      || deceasedKeys.filter((key) => !/fecha|id$/i.test(key)).find((key) => /^(n[uú]mero|cantidad|total)/i.test(key))
+      || null
+    const deceasedTotal = deceasedCountKey ? sum(personasFallecidasItems, deceasedCountKey) : personasFallecidasItems.length
+    children.push(sectionTitle('4.5', 'Personas Fallecidas'))
+    children.push(paragraphFromSegments([
+      ['Desde el ', false], [`${metadata.startTitle}, `, true],
+      ['los eventos por lluvias han dejado ', false],
+      [`${fmt(deceasedTotal)} ${deceasedTotal === 1 ? 'persona fallecida' : 'personas fallecidas'}:`, true],
+    ], { keepNext: true }))
+    addGenericTable(
+      children,
+      personasFallecidasItems.map((row, index) => ({ __no__: index + 1, ...row })),
+      ['__no__', 'Provincia', 'Canton', 'Parroquia'],
+      true,
+      {
+        excludeKeys: deceasedKeys.filter((key) => /id$/i.test(key)),
+        columnLabels: { Canton: 'Cantón' },
+        totalKeys: deceasedCountKey ? [deceasedCountKey] : [],
+      },
+    )
+    children.push(sourceLine(metadata))
+  }
   if (!report24h) {
-    addShelter('5.1', 'Alojamientos Temporales Abiertos', alojamientosItems, ['Provincia', 'Canton', 'Parroquia', 'Tipo', 'Nombre', 'Apertura', 'Familias', 'Personas'], 'activado', ['Familias', 'Personas'])
+    addShelter('5.1','Alojamientos Temporales Abiertos', alojamientosItems, ['Provincia', 'Canton', 'Parroquia', 'Tipo', 'Nombre', 'Apertura', 'Familias', 'Personas'], 'activado', ['Familias', 'Personas'], { excludePattern: /^(lat|lon|lng)/i })
     addShelter('5.2', 'Alojamientos Temporales Cerrados', alojamientosCerradosItems, ['Provincia', 'Canton', 'Parroquia', 'Tipo', 'Nombre', 'Apertura', 'Cierre'], 'cerrado')
     addShelter(
       '5.3',
@@ -1677,6 +1795,8 @@ export async function buildEventosLluviasWord({
           : ['ProvinciaID', 'CantonID'],
         columnLabels: reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
         horizontalKeys: reportScope === 'provincial' ? ['Canton'] : undefined,
+        excludePattern: /bono/i,
+        shortHeaders: true,
       })
       children.push(sourceLine(metadata))
     }
@@ -1691,6 +1811,8 @@ export async function buildEventosLluviasWord({
           : ['ProvinciaID', 'CantonID'],
         columnLabels: reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
         horizontalKeys: reportScope === 'provincial' ? ['Canton'] : undefined,
+        excludePattern: /bono/i,
+        shortHeaders: true,
       })
       children.push(sourceLine(metadata))
     }
@@ -1918,6 +2040,9 @@ export async function buildEventosLluviasWord({
     }))
   }
 
+  // Firma final (igual que el PDF): elaborado por / aprobado por.
+  if (!report24h) children.push(...sitrepSignoffs(analystName, analystEmail))
+
   return new Document({
     creator: 'Secretaría Nacional de Gestión de Riesgos',
     title: metadata.title,
@@ -1946,23 +2071,12 @@ export async function buildEventosLluviasWord({
 export async function exportEventosLluviasWord(options) {
   const document = await buildEventosLluviasWord(options)
   const blob = await Packer.toBlob(document)
-  const suffix = options?.provinciaId ? `provincia_${options.provinciaId}` : 'todas'
-  const generatedAt = new Date()
-  const downloadStamp = [
-    generatedAt.getFullYear(),
-    String(generatedAt.getMonth() + 1).padStart(2, '0'),
-    String(generatedAt.getDate()).padStart(2, '0'),
-    '_',
-    String(generatedAt.getHours()).padStart(2, '0'),
-    String(generatedAt.getMinutes()).padStart(2, '0'),
-    String(generatedAt.getSeconds()).padStart(2, '0'),
-  ].join('')
   const url = URL.createObjectURL(blob)
   const anchor = window.document.createElement('a')
   anchor.href = url
   anchor.download = options?.report24h
-    ? `reporte_24_horas_editable_${downloadStamp}.docx`
-    : `sitrep_lluvias_editable_${suffix}_${downloadStamp}.docx`
+    ? sitrepFileName(options, 'docx', { prefix: 'Reporte_24h' })
+    : sitrepFileName(options, 'docx')
   window.document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()

@@ -1,7 +1,9 @@
 import jsPDFPackage from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { ECUADOR_PROVINCES, normalizeProvinceName, shortProvinceLabel } from './impactMap.js'
+import { reconcileRoadKilometers } from './roadCategorySummary.js'
 import { groupHighImpactEventsByZone, highImpactEventMetaItems, highImpactResponseActionGroups } from './highImpactEvents.js'
+import { sitrepFileName } from './sitrepFileName.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
 
@@ -397,7 +399,7 @@ function renderImportantPoints(doc, options, summary) {
   const recurring = summary.types.slice(0, 3).map((type) => `${type.label.toLowerCase()} (${fmt(summary.total ? type.value / summary.total * 100 : 0, true)}%)`).join(' y ')
   const topProvinces = [...options.items]
     .sort((a, b) => n(b?.ImpactadasPersonas) - n(a?.ImpactadasPersonas) || n(b?.NumeroEventos) - n(a?.NumeroEventos))
-    .slice(0, 4).map((row) => row?.Provincia).filter(Boolean).join(', ')
+    .filter((row) => n(row?.ImpactadasPersonas) > 0).slice(0, 4).map((row) => row?.Provincia).filter(Boolean).join(', ')
   const points = [
     `Se han registrado ${fmt(summary.total)} eventos por lluvias afectando a ${fmt(provinces)} provincias${cantons ? `, ${fmt(cantons)} cantones` : ''}${parishes ? ` y ${fmt(parishes)} parroquias` : ''}. Los eventos más recurrentes corresponden a: ${recurring || 'sin datos reportados'}.`,
     `Durante el período, las provincias con mayor impacto a la población son: ${topProvinces || 'sin datos reportados'}.`,
@@ -952,6 +954,7 @@ export async function buildReport24InfographicPdf(options = {}) {
     dpaTotals: null,
     ...options,
   }
+  normalized.items = reconcileRoadKilometers(normalized.items || [])
   const assets = await loadAssets(normalized.assetBaseUrl)
   const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true })
   registerFonts(doc, assets)
@@ -969,5 +972,5 @@ export async function buildReport24InfographicPdf(options = {}) {
 
 export async function exportReport24InfographicPdf(options = {}) {
   const doc = await buildReport24InfographicPdf(options)
-  doc.save('infografia_reporte_24_horas.pdf')
+  doc.save(sitrepFileName(options, 'pdf', { prefix: 'Infografia_Reporte_24h' }))
 }

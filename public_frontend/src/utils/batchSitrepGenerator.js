@@ -1,6 +1,8 @@
 import { API_BASE_URL, authRequest } from '../authApi.js'
 import { impactLevelNumber } from './impactMap.js'
+import { reconcileRoadKilometers } from './roadCategorySummary.js'
 import { buildEventosLluviasPdf } from './pdfReport.js'
+import { sitrepFileName } from './sitrepFileName.js'
 
 const PUBLIC_API_KEY = import.meta.env.VITE_PUBLIC_API_KEY || ''
 
@@ -105,6 +107,8 @@ async function loadReportData({ desde, hasta, province, token }) {
   if (data.provincialDetail2Items) {
     data.provincialDetail2Items = await enrichActivities(data.provincialDetail2Items, provinceId, token)
   }
+  // Km de vías unificados con los metros: mismos valores en SITREP e infografía.
+  data.items = reconcileRoadKilometers(data.items)
   data.dpaTotals = data.dpa[0] || null
   delete data.dpa
   if (provincial) {
@@ -114,10 +118,6 @@ async function loadReportData({ desde, hasta, province, token }) {
     data.parishCoeItems = data.parishCoeItems.map((row) => ({ Provincia: province.name, ...row }))
   }
   return data
-}
-
-function safeFilePart(value) {
-  return String(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '')
 }
 
 async function uploadPdf({ blob, filename, reportDate, territory, token }) {
@@ -149,9 +149,7 @@ async function generateOne({ desde, hasta, province, token, analystName, analyst
   })
   const reportDate = hasta.slice(0, 10)
   const territory = province?.name || 'Nacional'
-  const filename = province
-    ? `SitRep_Provincial_${safeFilePart(province.name)}_${reportDate}.pdf`
-    : `SitRep_Nacional_${reportDate}.pdf`
+  const filename = sitrepFileName({ startDate: desde, endDate: hasta }, 'pdf', { territory: province?.name || '' })
   const uploaded = await uploadPdf({ blob: doc.output('blob'), filename, reportDate, territory, token })
   return { territory, filename, ...uploaded.file }
 }
