@@ -45,6 +45,7 @@ import {
 import { aggregateRoadCategories, isUndefinedRoadCategory, roadColumnLayout, roadKilometersTotal } from './roadCategorySummary.js'
 import { PATRIMONY_ICON, PATRIMONY_LABEL, patrimonyTotal } from './patrimony.js'
 import { sitrepFileName } from './sitrepFileName.js'
+import { OTROS_KEY, OTROS_LABEL, otrosNote } from './assistanceOtros.js'
 import { manualHeaderLines } from './manualHydroBulletin.js'
 
 const COLORS = {
@@ -1492,6 +1493,7 @@ export async function buildEventosLluviasWord({
   hydrometeorology = null, waterBodiesOverflowed = [], waterBodiesRising = [], alertDeclarations = [], emergencyDeclarations = [],
   nationalCoeItems = [], provincialCoeItems = [], municipalCoeItems = [], parishCoeItems = [], highImpactEvents = [],
   personasFallecidasItems = [],
+  asistenciaOtrosDetalle = '', asistenciaSNDGIRDOtrosDetalle = '',
   analystName = '', analystEmail = '', publishedAt = new Date(), startDate = null, endDate = null, assetBaseUrl = null,
   report24h = false,
   reportScope = 'national',
@@ -1854,12 +1856,17 @@ export async function buildEventosLluviasWord({
         excludeKeys: reportScope === 'provincial'
           ? ['ProvinciaID', 'Provincia', 'Provincias', 'CantonID']
           : ['ProvinciaID', 'CantonID'],
-        columnLabels: reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
+        columnLabels: {
+          ...(reportScope === 'provincial' ? { Canton: 'Cantón' } : {}),
+          ...(otrosNote(asistenciaItems, asistenciaOtrosDetalle) ? { [OTROS_KEY]: OTROS_LABEL } : {}),
+        },
         horizontalKeys: reportScope === 'provincial' ? ['Canton'] : undefined,
         excludePattern: /bono/i,
         shortHeaders: true,
       })
       children.push(sourceLine(metadata))
+      // Nota "* Otros": qué comprende la categoría Otros (2do conjunto del SP).
+      if (otrosNote(asistenciaItems, asistenciaOtrosDetalle)) children.push(paragraphFromSegments([{ text: `${OTROS_LABEL}: `, bold: true, size: 16 }, { text: otrosNote(asistenciaItems, asistenciaOtrosDetalle), bold: false, size: 16 }], { alignment: AlignmentType.LEFT, after: 160 }))
     }
     if (asistenciaSNDGIRDItems.length && sum(asistenciaSNDGIRDItems, 'Total Bienes')) {
       children.push(paragraphFromSegments([['El resto del SNDGIRD ha entregado a la población un total de ', false], [`${fmt(sum(asistenciaSNDGIRDItems, 'Total Bienes'))} bienes de asistencia:`, true]]))
@@ -1870,12 +1877,17 @@ export async function buildEventosLluviasWord({
         excludeKeys: reportScope === 'provincial'
           ? ['ProvinciaID', 'Provincia', 'Provincias', 'CantonID']
           : ['ProvinciaID', 'CantonID'],
-        columnLabels: reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
+        columnLabels: {
+          ...(reportScope === 'provincial' ? { Canton: 'Cantón' } : {}),
+          ...(otrosNote(asistenciaSNDGIRDItems, asistenciaSNDGIRDOtrosDetalle) ? { [OTROS_KEY]: OTROS_LABEL } : {}),
+        },
         horizontalKeys: reportScope === 'provincial' ? ['Canton'] : undefined,
         excludePattern: /bono/i,
         shortHeaders: true,
       })
       children.push(sourceLine(metadata))
+      // Nota "* Otros": qué comprende la categoría Otros (2do conjunto del SP).
+      if (otrosNote(asistenciaSNDGIRDItems, asistenciaSNDGIRDOtrosDetalle)) children.push(paragraphFromSegments([{ text: `${OTROS_LABEL}: `, bold: true, size: 16 }, { text: otrosNote(asistenciaSNDGIRDItems, asistenciaSNDGIRDOtrosDetalle), bold: false, size: 16 }], { alignment: AlignmentType.LEFT, after: 160 }))
     }
   }
 

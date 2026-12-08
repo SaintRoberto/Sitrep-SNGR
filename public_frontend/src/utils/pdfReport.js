@@ -19,6 +19,7 @@ import {
 import { aggregateRoadCategories, isUndefinedRoadCategory, roadColumnLayout, roadKilometersTotal } from './roadCategorySummary.js'
 import { PATRIMONY_ICON, PATRIMONY_LABEL, patrimonyTotal } from './patrimony.js'
 import { sitrepFileName } from './sitrepFileName.js'
+import { OTROS_KEY, OTROS_LABEL, otrosNote } from './assistanceOtros.js'
 import { manualHeaderLines } from './manualHydroBulletin.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
@@ -1542,7 +1543,8 @@ function renderTemporaryShelters(doc, currentY, openItems, closedItems, implemen
   )
 }
 
-function renderAssistanceTable(doc, currentY, items, introSegments, metadata) {
+function renderAssistanceTable(doc, currentY, items, introSegments, metadata, otrosDetail = '') {
+  const note = otrosNote(items, otrosDetail)
   if (!items.length || sum(items, 'Total Bienes') <= 0) return currentY
   currentY = renderRichParagraph(doc, currentY, introSegments, {
     fontSize: 8.4,
@@ -1556,16 +1558,22 @@ function renderAssistanceTable(doc, currentY, items, introSegments, metadata) {
     excludeKeys: metadata.reportScope === 'provincial'
       ? ['ProvinciaID', 'Provincia', 'Provincias', 'CantonID']
       : ['ProvinciaID', 'CantonID'],
-    columnLabels: metadata.reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
+    columnLabels: {
+      ...(metadata.reportScope === 'provincial' ? { Canton: 'Cantón' } : {}),
+      ...(note ? { [OTROS_KEY]: OTROS_LABEL } : {}),
+    },
     excludePattern: /bono/i,
     shortHeaders: true,
     total: true,
     fontSize: 5.6,
   })
-  return sourceLine(doc, currentY, metadata) + 2
+  currentY = sourceLine(doc, currentY, metadata)
+  // Nota "* Otros": qué comprende la categoría Otros (2do conjunto del SP).
+  if (note) currentY = renderRichParagraph(doc, currentY + 1, [{ text: `${OTROS_LABEL}:`, bold: true }, { text: note }], { fontSize: 6.6, lineHeight: 3.2, estimatedHeight: 8 })
+  return currentY + 2
 }
 
-function renderAssistance(doc, currentY, sngr, sndgird, metadata) {
+function renderAssistance(doc, currentY, sngr, sndgird, metadata, otrosDetails = {}) {
   const hasSngr = sngr.length && sum(sngr, 'Total Bienes') > 0, hasSndgird = sndgird.length && sum(sndgird, 'Total Bienes') > 0
   if (!hasSngr && !hasSndgird) return currentY
   currentY = renderSectionTitle(doc, currentY +2, '6', 'Asistencia Humanitaria')
@@ -1578,13 +1586,13 @@ function renderAssistance(doc, currentY, sngr, sndgird, metadata) {
     { text: 'SNGR', bold: true },
     { text: 'ha entregado a la población un total de' },
     { text: `${fmt(sum(sngr, 'Total Bienes'))} bienes de asistencia:`, bold: true },
-  ], metadata)
+  ], metadata, otrosDetails.sngr)
   if (hasSndgird) currentY = renderAssistanceTable(doc, currentY, sndgird, [
     { text: 'El resto del' },
     { text: 'SNDGIRD', bold: true },
     { text: 'ha entregado a la población un total de' },
     { text: `${fmt(sum(sndgird, 'Total Bienes'))} bienes de asistencia:`, bold: true },
-  ], metadata)
+  ], metadata, otrosDetails.sndgird)
   return currentY
 }
 
@@ -2150,6 +2158,7 @@ export async function buildEventosLluviasPdf({
   hydrometeorology = null, waterBodiesOverflowed = [], waterBodiesRising = [], alertDeclarations = [], emergencyDeclarations = [],
   nationalCoeItems = [], provincialCoeItems = [], municipalCoeItems = [], parishCoeItems = [],
   highImpactEvents = [], personasFallecidasItems = [],
+  asistenciaOtrosDetalle = '', asistenciaSNDGIRDOtrosDetalle = '',
   analystName = '',
   analystEmail = '',
   report24h = false,
@@ -2182,7 +2191,7 @@ export async function buildEventosLluviasPdf({
   if (!report24h) currentY = renderMonthlySummary(doc, currentY, eventosMesItems, metadata)
   if (!report24h) currentY = renderDeceasedPeople(doc, currentY, personasFallecidasItems, metadata)
   if (!report24h) currentY = renderTemporaryShelters(doc, currentY, alojamientosItems, alojamientosCerradosItems, alojamientosImplementadosItems, metadata)
-  if (!report24h) currentY = renderAssistance(doc, currentY, asistenciaItems, asistenciaSNDGIRDItems, metadata)
+  if (!report24h) currentY = renderAssistance(doc, currentY, asistenciaItems, asistenciaSNDGIRDItems, metadata, { sngr: asistenciaOtrosDetalle, sndgird: asistenciaSNDGIRDOtrosDetalle })
   if (!report24h) currentY = renderDeclarations(doc, currentY, alertDeclarations, emergencyDeclarations, nationalCoeItems, provincialCoeItems, municipalCoeItems, parishCoeItems, metadata, reportScope, provinceName)
   currentY = renderHighImpactEvents(doc, currentY, highImpactEvents, metadata, report24h)
   if (!report24h) renderProvinceImpactMap(doc, currentY, items, analystName, analystEmail, reportScope, provinceName)

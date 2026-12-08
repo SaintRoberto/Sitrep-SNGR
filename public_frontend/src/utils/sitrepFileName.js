@@ -2,7 +2,8 @@
 //   SitRep_No_125_Lluvias_29082026_al_04122026_15h00.pdf
 // Número del formulario, fecha "Desde", fecha "Hasta" y hora de "Hasta".
 // prefix cambia el inicio (p. ej. Infografia_SitRep, Reporte_24h) y territory
-// agrega la provincia en los SITREP provinciales por lote.
+// agrega la provincia. En el SITREP provincial (reportScope 'provincial') se usa
+// la provincia elegida: SitRep_No_125_Lluvias_El_Oro_29082026_al_04122026_15h00.pdf
 
 function parts(value, fallback) {
   const raw = String(value ?? '').trim()
@@ -18,7 +19,11 @@ function parts(value, fallback) {
 
 const clean = (value) => String(value ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_+|_+$/g, '')
 
-export function sitrepFileName({ sitrepNumber, startDate, endDate } = {}, extension = 'pdf', { prefix = 'SitRep', territory = '' } = {}) {
+// Nombres de provincia muy largos se abrevian en el archivo.
+const shortPlace = (value) => (/^santo_domingo/i.test(value) ? 'Sto_Domingo' : value)
+
+export function sitrepFileName({ sitrepNumber, startDate, endDate, reportScope, provinceName } = {}, extension = 'pdf', { prefix = 'SitRep', territory = '' } = {}) {
+  const place = shortPlace(clean(territory || (reportScope === 'provincial' ? provinceName : '')))
   const now = new Date()
   const start = parts(startDate, now)
   const end = parts(endDate, now)
@@ -27,7 +32,7 @@ export function sitrepFileName({ sitrepNumber, startDate, endDate } = {}, extens
     prefix,
     ...(number ? ['No', number] : []),
     'Lluvias',
-    ...(clean(territory) ? [clean(territory)] : []),
+    ...(place ? [place] : []),
     `${start.day}${start.month}${start.year}`,
     'al',
     `${end.day}${end.month}${end.year}`,

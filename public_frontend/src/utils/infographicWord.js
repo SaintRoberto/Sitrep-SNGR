@@ -32,6 +32,18 @@ const ICONS = {
 
 function n(value) { const number = Number(String(value ?? 0).replace(',', '.')); return Number.isFinite(number) ? number : 0 }
 function sum(rows, key) { return (rows || []).reduce((total, row) => total + n(row?.[key]), 0) }
+
+// Igual que en el SITREP: los bonos no se cuentan como bienes de asistencia, así que
+// "Total Bienes" (que en la base los incluye) se recalcula sin ellos y no salen en el gráfico.
+function withoutBonos(items) {
+  return (items || []).map((row) => {
+    const bonoKeys = Object.keys(row || {}).filter((key) => /bono/i.test(key))
+    if (!bonoKeys.length) return row
+    const bonos = bonoKeys.reduce((total, key) => total + n(row[key]), 0)
+    const clean = Object.fromEntries(Object.entries(row).filter(([key]) => !bonoKeys.includes(key)))
+    return row?.['Total Bienes'] !== undefined ? { ...clean, 'Total Bienes': n(row['Total Bienes']) - bonos } : clean
+  })
+}
 function fmt(value, decimals = false) { return n(value).toLocaleString('es-EC', { minimumFractionDigits: decimals ? 2 : 0, maximumFractionDigits: decimals ? 2 : 0 }) }
 function localDate(value) { const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(String(value || '')); return m ? new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0)) : new Date() }
 function dateText(value, time = false) { return localDate(value).toLocaleString('es-EC', { day: '2-digit', month: '2-digit', year: 'numeric', ...(time ? { hour: '2-digit', minute: '2-digit', hour12: false } : {}) }) }
@@ -340,6 +352,8 @@ export async function buildInfographicWord(options = {}) {
   const data = { items: [], tipoLluviasItems: [], asistenciaItems: [], asistenciaSNDGIRDItems: [], alojamientosItems: [], nationalCoeItems: [], provincialCoeItems: [], municipalCoeItems: [], parishCoeItems: [], alertDeclarations: [], emergencyDeclarations: [], ...options }
   // El SITREP manda: km de vías unificados con los metros, igual que en el SITREP.
   data.items = reconcileRoadKilometers(data.items || [])
+  data.asistenciaItems = withoutBonos(data.asistenciaItems)
+  data.asistenciaSNDGIRDItems = withoutBonos(data.asistenciaSNDGIRDItems)
   const [assets, map, donut, province, sngr, system] = await Promise.all([loadAssets(), generateImpactMap(data), generateEventDonut(data.tipoLluviasItems), generateProvinceChart(data.items), generateAssistanceChart(data.asistenciaItems, '#f17121'), generateAssistanceChart(data.asistenciaSNDGIRDItems, '#559ad3')]); const g = { map, donut, province, sngr, system }
   const page = { size: { width: 16838, height: 11906 }, margin: { top: 120, right: 180, bottom: 240, left: 180, header: 0, footer: 50, gutter: 0 } }
   const footer = infographicFooter()

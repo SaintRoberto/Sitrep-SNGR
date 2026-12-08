@@ -19,6 +19,41 @@ def _run_query(query, params=None):
         connection.close()
 
 
+def _run_query_sets(query, params=None):
+    """Devuelve todos los conjuntos de resultados de un CALL (lista de listas de filas)."""
+    connection = get_db_connection()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(query, params or [])
+            result_sets = []
+            while True:
+                if cursor.description:
+                    result_sets.append(cursor.fetchall())
+                if not cursor.nextset():
+                    break
+            return result_sets
+    finally:
+        connection.close()
+
+
+def _run_sitrep_procedure_with_detail(suffix, params, provincia_id=None):
+    """SP de asistencia humanitaria: el 1er conjunto son las filas y el 2do trae una
+    sola fila con "Detalle Otros" (qué comprende la categoría Otros)."""
+    scope = "Prov" if provincia_id is not None else "Nac"
+    procedure_params = [*params, *([provincia_id] if provincia_id is not None else [])]
+    placeholders = ", ".join(["%s"] * len(procedure_params))
+    result_sets = _run_query_sets(
+        f"CALL dmeva.`spSitRep{scope}-{suffix}`({placeholders})",
+        procedure_params,
+    )
+    rows = result_sets[0] if result_sets else []
+    detail_rows = result_sets[1] if len(result_sets) > 1 else []
+    detail = ""
+    if detail_rows:
+        detail = str(next(iter(detail_rows[0].values()), "") or "").strip()
+    return rows, detail
+
+
 def _filter_by_provincia(rows, provincia_id):
     if provincia_id is None:
         return rows
@@ -138,7 +173,7 @@ def get_eventos_por_tipo_lluvias_provincial(desde, hasta, provincia_id):
 
 def get_asistencia_humanitaria_por_lluvias(desde, hasta, provincia_id=None):
     try:
-        return _run_sitrep_procedure("Lluvias-AHS", [desde, hasta], provincia_id)
+        return _run_sitrep_procedure_with_detail("Lluvias-AHS", [desde, hasta], provincia_id)
     except pymysql.MySQLError as db_error:
         details = {
             "mysql_error": str(db_error),
@@ -193,7 +228,7 @@ def get_eventos_por_lluvias_km_vias_por_categoria(desde, hasta, provincia_id=Non
 
 def get_asistencia_humanitaria_por_lluvias_SNDGIRD(desde, hasta, provincia_id=None):
     try:
-        return _run_sitrep_procedure("Lluvias-AHT", [desde, hasta], provincia_id)
+        return _run_sitrep_procedure_with_detail("Lluvias-AHT", [desde, hasta], provincia_id)
     except pymysql.MySQLError as db_error:
         details = {
             "mysql_error": str(db_error),

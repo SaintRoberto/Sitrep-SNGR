@@ -102,6 +102,18 @@ function n(value) {
   return Number.isFinite(number) ? number : 0
 }
 
+// Igual que en el SITREP: los bonos no se cuentan como bienes de asistencia, así que
+// "Total Bienes" (que en la base los incluye) se recalcula sin ellos y no salen en el gráfico.
+function withoutBonos(items) {
+  return (items || []).map((row) => {
+    const bonoKeys = Object.keys(row || {}).filter((key) => /bono/i.test(key))
+    if (!bonoKeys.length) return row
+    const bonos = bonoKeys.reduce((total, key) => total + n(row[key]), 0)
+    const clean = Object.fromEntries(Object.entries(row).filter(([key]) => !bonoKeys.includes(key)))
+    return row?.['Total Bienes'] !== undefined ? { ...clean, 'Total Bienes': n(row['Total Bienes']) - bonos } : clean
+  })
+}
+
 function sum(items, key) {
   return items.reduce((total, row) => total + n(row?.[key]), 0)
 }
@@ -1050,6 +1062,8 @@ export async function buildInfographicPdf(options = {}) {
   }
   // El SITREP manda: km de vías unificados con los metros, igual que en el SITREP.
   normalized.items = reconcileRoadKilometers(normalized.items || [])
+  normalized.asistenciaItems = withoutBonos(normalized.asistenciaItems)
+  normalized.asistenciaSNDGIRDItems = withoutBonos(normalized.asistenciaSNDGIRDItems)
   const assets = await loadAssets(normalized.assetBaseUrl, normalized.logoUrl)
   const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true })
   registerFonts(doc, assets)

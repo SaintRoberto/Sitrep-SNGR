@@ -716,7 +716,8 @@ export async function extractSitrepDocx(file) {
 // El SitRep anterior puede subirse como PDF o como Word (.docx).
 export function extractSitrepFile(file) {
   if (/\.docx$/i.test(file?.name || '')) return extractSitrepDocx(file)
-  throw new Error('El SITREP anterior debe ser el archivo Word (.docx).')
+  if (/\.pdf$/i.test(file?.name || '')) return extractSitrepPdf(file)
+  throw new Error('El SITREP anterior debe ser un archivo PDF o Word (.docx).')
 }
 
 // ---------------------------------------------------------------------------

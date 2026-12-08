@@ -2357,3 +2357,10 @@ td.impact-maximum {
   width: 88%;
   margin: 6px auto 0;
 }
+
+/* Nota "* Otros" debajo de las tablas de Asistencia Humanitaria. */
+.assistance-otros-note {
+  margin: 6px 0 14px;
+  font-size: 0.85rem;
+  color: #0f172a;
+}

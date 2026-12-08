@@ -14,6 +14,7 @@ import { processHydrometeorologyPdf } from './utils/hydrometeorologyPdf.js'
 import { buildManualHydrometeorology, MANUAL_BULLETIN_STORAGE_KEY, normalizeManualBulletin } from './utils/manualHydroBulletin.js'
 import ManualBulletinPreview from './ManualBulletinPreview.jsx'
 import { AUTH_TOKEN_KEY, authRequest } from './authApi.js'
+import { otrosNote, OTROS_LABEL, OTROS_KEY } from './utils/assistanceOtros.js'
 import { comparisonLabelKey, compareSitrepTables, extractSitrepFile, HIGH_INCREASE_THRESHOLD, summarizeComparisonChanges } from './utils/sitrepComparison.js'
 import { shortHeaderLabel } from './utils/shortLabel.js'
 import { aggregateRoadCategories, isUndefinedRoadCategory, reconcileRoadKilometers, roadKilometersTotal } from './utils/roadCategorySummary.js'
@@ -1376,6 +1377,8 @@ function withoutBonos(items) {
     return bonos && row?.['Total Bienes'] !== undefined ? { ...row, 'Total Bienes': n(row['Total Bienes']) - bonos } : row
   })
 }
+const EMPTY_OTROS_DETALLE = { sngr: '', sndgird: '' }
+
 function sitrepScopes(user) {
   if (!user || user.rol === 'administrador') return { national: true, provincial: true }
   return { national: user.tipo_usuario !== 'provincial', provincial: true }
@@ -1418,6 +1421,8 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
   const [alojamientosCerradosItems, setAlojamientosCerradosItems] = useState([])
   const [alojamientosImplementadosItems, setAlojamientosImplementadosItems] = useState([])
   const [asistenciaSNDGIRDItems, setAsistenciaSNDGIRDItems] = useState([])
+  // Detalle de la categoría "Otros" (2do conjunto de los SP de asistencia humanitaria).
+  const [asistenciaOtrosDetalle, setAsistenciaOtrosDetalle] = useState(EMPTY_OTROS_DETALLE)
   const [personasFalleciasItems, setpersonasFalleciasItems] = useState([])
   const [eventosMesItems, setEventosMesItems] = useState([])
   const [viasCategoriaItems, setViasCategoriaItems] = useState([])
@@ -2059,6 +2064,8 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
     () => section6SNDGIRDRows.reduce((acc, row) => acc + n(row?.['Total Bienes']), 0),
     [section6SNDGIRDRows]
   )
+  const section6OtrosNote = otrosNote(section6Rows, asistenciaOtrosDetalle.sngr)
+  const section6SNDGIRDOtrosNote = otrosNote(section6SNDGIRDRows, asistenciaOtrosDetalle.sndgird)
   const shouldShowSection6SNDGIRD = useMemo(() => section6SNDGIRDRows.length > 0 && section6SNDGIRDTotalGeneral > 0, [section6SNDGIRDRows.length, section6SNDGIRDTotalGeneral])
   const comparisonTables = useMemo(() => {
     const geographicLabels = isProvincialSitrep && selectedProvinceName
@@ -2224,6 +2231,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
     setResponseData(null)
     setTipoLluviasItems([])
     setAsistenciaItems([])
+    setAsistenciaOtrosDetalle(EMPTY_OTROS_DETALLE)
     setDpaTotals(null)
     setError('')
     setShowRawJson(false)
@@ -2272,6 +2280,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         setResponseData(null)
         setTipoLluviasItems([])
         setAsistenciaItems([])
+        setAsistenciaOtrosDetalle(EMPTY_OTROS_DETALLE)
         setDpaTotals(null)
         setAlojamientosItems([])
         setAlojamientosCerradosItems([])
@@ -2320,6 +2329,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         setResponseData(filterApiDataByProvinces(dataMain, selectedProvinces))
         setTipoLluviasItems(filterRowsByProvinces(dataTipos?.items, selectedProvinces))
         setAsistenciaItems([])
+        setAsistenciaOtrosDetalle(EMPTY_OTROS_DETALLE)
         setDpaTotals(selectedProvinces.length
           ? provincialDpaTotals(selectedProvinces, filteredMainItems, filteredHighImpactItems)
           : (dataDpa?.items || [])[0] || null)
@@ -2444,6 +2454,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         setAlojamientosCerradosItems(scopedRows(dataAlojamientosCerrados?.items))
         setAlojamientosImplementadosItems(scopedRows(dataAlojamientosImplementados?.items))
         setAsistenciaSNDGIRDItems(scopedRows(dataAsistenciaSNDGIRD?.items))
+        setAsistenciaOtrosDetalle({ sngr: dataAsistencia?.detalleOtros || '', sndgird: dataAsistenciaSNDGIRD?.detalleOtros || '' })
         setpersonasFalleciasItems(scopedRows(dataPersonasFallecidas?.items))
         setEventosMesItems(selectedProvinces.length === 1
           ? (dataEventosMes?.items || [])
@@ -2477,6 +2488,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         setResponseData(filterApiDataByProvinces(data, selectedProvinces))
         setTipoLluviasItems([])
         setAsistenciaItems([])
+        setAsistenciaOtrosDetalle(EMPTY_OTROS_DETALLE)
         setDpaTotals(null)
         setAlojamientosItems([])
         setAlojamientosCerradosItems([])
@@ -2499,6 +2511,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
       setResponseData(null)
       setTipoLluviasItems([])
       setAsistenciaItems([])
+      setAsistenciaOtrosDetalle(EMPTY_OTROS_DETALLE)
       setDpaTotals(null)
       setAlojamientosItems([])
       setAlojamientosCerradosItems([])
@@ -2701,6 +2714,8 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         tipoLluviasItems: reportTipoItems,
         asistenciaItems: filteredItems(dataAsistencia),
         asistenciaSNDGIRDItems: filteredItems(dataAsistenciaSNDGIRD),
+        asistenciaOtrosDetalle: dataAsistencia?.detalleOtros || '',
+        asistenciaSNDGIRDOtrosDetalle: dataAsistenciaSNDGIRD?.detalleOtros || '',
         alojamientosItems: filteredItems(dataAlojamientos),
         alojamientosCerradosItems: filteredItems(dataAlojamientosCerrados),
         alojamientosImplementadosItems: filteredItems(dataAlojamientosImplementados),
@@ -2989,7 +3004,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
                 <div className="comparison-intro">
                   <div>
                     <strong>Comparación de SITREP</strong>
-                    <span>Carga el Word (.docx) del SITREP anterior y consulta el período actual. Las diferencias se mostrarán únicamente en HTML.</span>
+                    <span>Carga el PDF o el Word (.docx) del SITREP anterior y consulta el período actual. Las diferencias se mostrarán únicamente en HTML.</span>
                   </div>
                   <label>
                     Alcance
@@ -3196,8 +3211,8 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
 
           {isComparison && (
             <label className="comparison-upload">
-              SITREP anterior (Word .docx)
-              <input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={onComparisonPdfFile} disabled={comparisonPdfLoading} />
+              SITREP anterior (PDF o Word .docx)
+              <input type="file" accept=".pdf,application/pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={onComparisonPdfFile} disabled={comparisonPdfLoading} />
               <span className="file-status" aria-live="polite">
                 {comparisonPdfLoading
                   ? 'Leyendo tablas del archivo...'
@@ -3828,7 +3843,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
                 <div className="table-wrap">
                   <table>
                     <thead>
-                      <tr>{section6ColsFiltered.map(([, label]) => <th key={`s6-${label}`}>{label}</th>)}</tr>
+                      <tr>{section6ColsFiltered.map(([key, label]) => <th key={`s6-${label}`}>{key === OTROS_KEY && section6OtrosNote ? OTROS_LABEL : label}</th>)}</tr>
                     </thead>
                     <tbody>
                       {section6RowsWithTotals.map((row, idx) => (
@@ -3839,6 +3854,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
                     </tbody>
                   </table>
                 </div>
+                {section6OtrosNote && <p className="assistance-otros-note"><strong>{OTROS_LABEL}:</strong> {section6OtrosNote}</p>}
               </>
 
             )}
@@ -3857,7 +3873,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
               <div className="table-wrap">
                 <table>
                   <thead>
-                    <tr>{section6SNDGIRDColsFiltered.map(([, label]) => <th key={`s6-${label}`}>{label}</th>)}</tr>
+                    <tr>{section6SNDGIRDColsFiltered.map(([key, label]) => <th key={`s6-${label}`}>{key === OTROS_KEY && section6SNDGIRDOtrosNote ? OTROS_LABEL : label}</th>)}</tr>
                   </thead>
                   <tbody>
                     {section6SNDGIRDRowsWithTotals.map((row, idx) => (
@@ -3868,6 +3884,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
                   </tbody>
                 </table>
               </div>
+              {section6SNDGIRDOtrosNote && <p className="assistance-otros-note"><strong>{OTROS_LABEL}:</strong> {section6SNDGIRDOtrosNote}</p>}
               </>
             )}
 

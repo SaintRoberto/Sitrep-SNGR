@@ -348,8 +348,8 @@ def asistencia_humanitaria_por_lluvias():
         return error_response, status_code
 
     try:
-        data = get_asistencia_humanitaria_por_lluvias(desde, hasta, provincia_id)
-        return jsonify({"total": len(data), "items": data}), 200
+        data, detalle_otros = get_asistencia_humanitaria_por_lluvias(desde, hasta, provincia_id)
+        return jsonify({"total": len(data), "items": data, "detalleOtros": detalle_otros}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": "Database query failed", "details": error.details}), 500
 
@@ -420,8 +420,8 @@ def asistencia_humanitaria_por_sngr_por_lluvias():
         return error_response, status_code
 
     try:
-        data = get_asistencia_humanitaria_por_lluvias(desde, hasta, provincia_id)
-        return _jsonify_preserving_order({"total": len(data), "items": data})
+        data, detalle_otros = get_asistencia_humanitaria_por_lluvias(desde, hasta, provincia_id)
+        return _jsonify_preserving_order({"total": len(data), "items": data, "detalleOtros": detalle_otros})
     except AfectacionesServiceError as error:
         return jsonify({"error": "Database query failed", "details": error.details}), 500
 
@@ -807,8 +807,8 @@ def asistencia_humanitaria_por_sndgird_por_lluvias():
         return error_response, status_code
 
     try:
-        data = get_asistencia_humanitaria_por_lluvias_SNDGIRD(desde, hasta, provincia_id)
-        return _jsonify_preserving_order({"total": len(data), "items": data})
+        data, detalle_otros = get_asistencia_humanitaria_por_lluvias_SNDGIRD(desde, hasta, provincia_id)
+        return _jsonify_preserving_order({"total": len(data), "items": data, "detalleOtros": detalle_otros})
     except AfectacionesServiceError as error:
         return jsonify({"error": "Database query failed", "details": error.details}), 500
 

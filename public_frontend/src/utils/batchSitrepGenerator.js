@@ -41,13 +41,24 @@ function buildPublicUrl(path, { desde, hasta, provinceId, extra = {} }) {
   return `${API_BASE_URL}${path}?${params}`
 }
 
-async function fetchItems(path, options, token) {
+async function fetchPayload(path, options, token) {
   const response = await fetch(buildPublicUrl(path, options), {
     headers: { Authorization: `Bearer ${token}` },
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(data.error || `Error consultando ${path}`)
+  return data
+}
+
+async function fetchItems(path, options, token) {
+  const data = await fetchPayload(path, options, token)
   return Array.isArray(data.items) ? data.items : []
+}
+
+// Asistencia humanitaria: además de las filas trae el detalle de la categoría "Otros".
+async function fetchAssistance(path, options, token) {
+  const data = await fetchPayload(path, options, token)
+  return { items: Array.isArray(data.items) ? data.items : [], detalleOtros: data.detalleOtros || '' }
 }
 
 function subtractDays(value, days) {
@@ -78,8 +89,8 @@ async function loadReportData({ desde, hasta, province, token }) {
     items: fetchItems(provincial ? ENDPOINTS.mainProvincial : ENDPOINTS.mainNational, common, token),
     tipoLluviasItems: fetchItems(provincial ? ENDPOINTS.typeProvincial : ENDPOINTS.typeNational, common, token),
     dpa: fetchItems(ENDPOINTS.dpa, common, token),
-    asistenciaItems: fetchItems(ENDPOINTS.assistanceSngr, common, token),
-    asistenciaSNDGIRDItems: fetchItems(ENDPOINTS.assistanceSndgird, common, token),
+    asistenciaItems: fetchAssistance(ENDPOINTS.assistanceSngr, common, token),
+    asistenciaSNDGIRDItems: fetchAssistance(ENDPOINTS.assistanceSndgird, common, token),
     alojamientosItems: fetchItems(ENDPOINTS.sheltersOpen, common, token),
     alojamientosCerradosItems: fetchItems(ENDPOINTS.sheltersClosed, common, token),
     alojamientosImplementadosItems: fetchItems(ENDPOINTS.sheltersImplemented, common, token),
@@ -103,6 +114,10 @@ async function loadReportData({ desde, hasta, province, token }) {
   const keys = Object.keys(requests)
   const values = await Promise.all(Object.values(requests))
   const data = Object.fromEntries(keys.map((key, index) => [key, values[index]]))
+  data.asistenciaOtrosDetalle = data.asistenciaItems.detalleOtros
+  data.asistenciaItems = data.asistenciaItems.items
+  data.asistenciaSNDGIRDOtrosDetalle = data.asistenciaSNDGIRDItems.detalleOtros
+  data.asistenciaSNDGIRDItems = data.asistenciaSNDGIRDItems.items
   data.highImpactEvents = await enrichActivities(data.highImpactEvents, provinceId, token)
   if (data.provincialDetail2Items) {
     data.provincialDetail2Items = await enrichActivities(data.provincialDetail2Items, provinceId, token)
