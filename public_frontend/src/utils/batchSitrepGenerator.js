@@ -28,6 +28,8 @@ const ENDPOINTS = {
   highImpact: '/api/public/eventos-alto-impacto-por-lluvias',
   detail2: '/api/public/sitrep-provincial-lluvias/detalle2',
   eventAssistance: '/api/public/sitrep-provincial-lluvias/asistencia-evento',
+  bonosNational: '/api/public/bonos-por-lluvias',
+  bonosProvincial: '/api/public/sitrep-provincial-lluvias/bonos',
 }
 
 function buildPublicUrl(path, { desde, hasta, provinceId, extra = {} }) {
@@ -106,6 +108,7 @@ async function loadReportData({ desde, hasta, province, token }) {
     municipalCoeItems: fetchItems(ENDPOINTS.coe, { ...common, extra: { tipo: 'COE-M' } }, token),
     parishCoeItems: fetchItems(ENDPOINTS.coe, { ...common, extra: { tipo: 'COE Parroquial' } }, token),
     highImpactEvents: fetchItems(ENDPOINTS.highImpact, highImpactRange, token),
+    bonos: fetchPayload(provincial ? ENDPOINTS.bonosProvincial : ENDPOINTS.bonosNational, common, token),
   }
   if (provincial) {
     requests.provincialDetail2Items = fetchItems(ENDPOINTS.detail2, { ...common, extra: { cantidad: 15 } }, token)
@@ -118,6 +121,9 @@ async function loadReportData({ desde, hasta, province, token }) {
   data.asistenciaItems = data.asistenciaItems.items
   data.asistenciaSNDGIRDOtrosDetalle = data.asistenciaSNDGIRDItems.detalleOtros
   data.asistenciaSNDGIRDItems = data.asistenciaSNDGIRDItems.items
+  data.bonosItems = Array.isArray(data.bonos?.items) ? data.bonos.items : []
+  data.bonosDetalle = data.bonos?.detalleBonos || ''
+  delete data.bonos
   data.highImpactEvents = await enrichActivities(data.highImpactEvents, provinceId, token)
   if (data.provincialDetail2Items) {
     data.provincialDetail2Items = await enrichActivities(data.provincialDetail2Items, provinceId, token)

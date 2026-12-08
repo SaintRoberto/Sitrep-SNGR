@@ -14,7 +14,8 @@ import { processHydrometeorologyPdf } from './utils/hydrometeorologyPdf.js'
 import { buildManualHydrometeorology, MANUAL_BULLETIN_STORAGE_KEY, normalizeManualBulletin } from './utils/manualHydroBulletin.js'
 import ManualBulletinPreview from './ManualBulletinPreview.jsx'
 import { AUTH_TOKEN_KEY, authRequest } from './authApi.js'
-import { otrosNote, OTROS_LABEL, OTROS_KEY } from './utils/assistanceOtros.js'
+import { otrosNote } from './utils/assistanceOtros.js'
+import { buildBonosTable, bonosDetail } from './utils/bonosTable.js'
 import { comparisonLabelKey, compareSitrepTables, extractSitrepFile, HIGH_INCREASE_THRESHOLD, summarizeComparisonChanges } from './utils/sitrepComparison.js'
 import { shortHeaderLabel } from './utils/shortLabel.js'
 import { aggregateRoadCategories, isUndefinedRoadCategory, reconcileRoadKilometers, roadKilometersTotal } from './utils/roadCategorySummary.js'
@@ -66,6 +67,8 @@ const ENDPOINTS = {
   alojamientosTemporalesCerradosLluvias: '/api/public/alojamientos-temporales-cerrados-por-lluvias',
   alojamientosTemporalesImplementadosLluvias: '/api/public/alojamientos-temporales-implementados-por-lluvias',
   asistenciaHumanitariaLluviasSNDGIRD: '/api/public/asistencia-humanitaria-por-sndgird-por-lluvias',
+  bonosLluvias: '/api/public/bonos-por-lluvias',
+  bonosLluviasProvincial: '/api/public/sitrep-provincial-lluvias/bonos',
   personasFallecidasLluvias: '/api/public/personas-fallecidas-por-lluvias',
   getEventosporLluviasCategoria: '/api/public/eventos-por-lluvias-km-vias-por-categoria',
   eventosLluviasTotalPorMes: '/api/public/eventos-lluvias-total-por-mes',
@@ -1378,6 +1381,7 @@ function withoutBonos(items) {
   })
 }
 const EMPTY_OTROS_DETALLE = { sngr: '', sndgird: '' }
+const EMPTY_BONOS = { items: [], detalle: '' }
 
 function sitrepScopes(user) {
   if (!user || user.rol === 'administrador') return { national: true, provincial: true }
@@ -1423,6 +1427,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
   const [asistenciaSNDGIRDItems, setAsistenciaSNDGIRDItems] = useState([])
   // Detalle de la categoría "Otros" (2do conjunto de los SP de asistencia humanitaria).
   const [asistenciaOtrosDetalle, setAsistenciaOtrosDetalle] = useState(EMPTY_OTROS_DETALLE)
+  const [bonosData, setBonosData] = useState(EMPTY_BONOS)
   const [personasFalleciasItems, setpersonasFalleciasItems] = useState([])
   const [eventosMesItems, setEventosMesItems] = useState([])
   const [viasCategoriaItems, setViasCategoriaItems] = useState([])
@@ -1518,6 +1523,16 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
       Actividades: activitiesByEvent.get(String(item?.EventoAdversoID)) || [],
     }))
   }, [isProvincialSitrep, selectedProvinces])
+  // Bonos del MTDH: SP nacional (por provincia) o provincial (por cantón).
+  const loadBonos = useCallback(async () => {
+    const response = await fetch(buildApiUrl(isProvincialSitrep ? ENDPOINTS.bonosLluviasProvincial : ENDPOINTS.bonosLluvias))
+    const data = await response.json()
+    if (!response.ok) throw new Error(data?.error || 'Error consultando bonos del MTDH')
+    return {
+      items: isProvincialSitrep ? (data?.items || []) : filterRowsForScope(data?.items, selectedProvinces, false),
+      detalle: data?.detalleBonos || '',
+    }
+  }, [buildApiUrl, isProvincialSitrep, selectedProvinces])
   const loadProvincialExtras = useCallback(async () => {
     if (!isProvincialSitrep) {
       return { detalle2Items: [], asistenciaEventoItems: [] }
@@ -2064,8 +2079,10 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
     () => section6SNDGIRDRows.reduce((acc, row) => acc + n(row?.['Total Bienes']), 0),
     [section6SNDGIRDRows]
   )
-  const section6OtrosNote = otrosNote(section6Rows, asistenciaOtrosDetalle.sngr)
-  const section6SNDGIRDOtrosNote = otrosNote(section6SNDGIRDRows, asistenciaOtrosDetalle.sndgird)
+  const section6OtrosNote = otrosNote(asistenciaOtrosDetalle.sngr)
+  const section6SNDGIRDOtrosNote = otrosNote(asistenciaOtrosDetalle.sndgird)
+  const bonosTable = useMemo(() => buildBonosTable(bonosData.items, isProvincialSitrep), [bonosData.items, isProvincialSitrep])
+  const bonosDetalleNote = bonosDetail(bonosData.detalle)
   const shouldShowSection6SNDGIRD = useMemo(() => section6SNDGIRDRows.length > 0 && section6SNDGIRDTotalGeneral > 0, [section6SNDGIRDRows.length, section6SNDGIRDTotalGeneral])
   const comparisonTables = useMemo(() => {
     const geographicLabels = isProvincialSitrep && selectedProvinceName
@@ -2232,6 +2249,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
     setTipoLluviasItems([])
     setAsistenciaItems([])
     setAsistenciaOtrosDetalle(EMPTY_OTROS_DETALLE)
+    setBonosData(EMPTY_BONOS)
     setDpaTotals(null)
     setError('')
     setShowRawJson(false)
@@ -2281,6 +2299,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         setTipoLluviasItems([])
         setAsistenciaItems([])
         setAsistenciaOtrosDetalle(EMPTY_OTROS_DETALLE)
+        setBonosData(EMPTY_BONOS)
         setDpaTotals(null)
         setAlojamientosItems([])
         setAlojamientosCerradosItems([])
@@ -2330,6 +2349,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         setTipoLluviasItems(filterRowsByProvinces(dataTipos?.items, selectedProvinces))
         setAsistenciaItems([])
         setAsistenciaOtrosDetalle(EMPTY_OTROS_DETALLE)
+        setBonosData(EMPTY_BONOS)
         setDpaTotals(selectedProvinces.length
           ? provincialDpaTotals(selectedProvinces, filteredMainItems, filteredHighImpactItems)
           : (dataDpa?.items || [])[0] || null)
@@ -2455,6 +2475,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         setAlojamientosImplementadosItems(scopedRows(dataAlojamientosImplementados?.items))
         setAsistenciaSNDGIRDItems(scopedRows(dataAsistenciaSNDGIRD?.items))
         setAsistenciaOtrosDetalle({ sngr: dataAsistencia?.detalleOtros || '', sndgird: dataAsistenciaSNDGIRD?.detalleOtros || '' })
+        setBonosData(await loadBonos())
         setpersonasFalleciasItems(scopedRows(dataPersonasFallecidas?.items))
         setEventosMesItems(selectedProvinces.length === 1
           ? (dataEventosMes?.items || [])
@@ -2489,6 +2510,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         setTipoLluviasItems([])
         setAsistenciaItems([])
         setAsistenciaOtrosDetalle(EMPTY_OTROS_DETALLE)
+        setBonosData(EMPTY_BONOS)
         setDpaTotals(null)
         setAlojamientosItems([])
         setAlojamientosCerradosItems([])
@@ -2512,6 +2534,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
       setTipoLluviasItems([])
       setAsistenciaItems([])
       setAsistenciaOtrosDetalle(EMPTY_OTROS_DETALLE)
+      setBonosData(EMPTY_BONOS)
       setDpaTotals(null)
       setAlojamientosItems([])
       setAlojamientosCerradosItems([])
@@ -2691,6 +2714,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         : selectedProvinces.length
         ? provincialDpaTotals(selectedProvinces, reportMainItems, reportHighImpactItems)
         : (dataDpa?.items || [])[0] || null
+      const reportBonos = isReport24h ? EMPTY_BONOS : await loadBonos()
       const report24ImportantPoints = isReport24h
         ? buildPuntosImportantes(
           reportMainItems,
@@ -2716,6 +2740,8 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         asistenciaSNDGIRDItems: filteredItems(dataAsistenciaSNDGIRD),
         asistenciaOtrosDetalle: dataAsistencia?.detalleOtros || '',
         asistenciaSNDGIRDOtrosDetalle: dataAsistenciaSNDGIRD?.detalleOtros || '',
+        bonosItems: reportBonos.items,
+        bonosDetalle: reportBonos.detalle,
         alojamientosItems: filteredItems(dataAlojamientos),
         alojamientosCerradosItems: filteredItems(dataAlojamientosCerrados),
         alojamientosImplementadosItems: filteredItems(dataAlojamientosImplementados),
@@ -3843,7 +3869,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
                 <div className="table-wrap">
                   <table>
                     <thead>
-                      <tr>{section6ColsFiltered.map(([key, label]) => <th key={`s6-${label}`}>{key === OTROS_KEY && section6OtrosNote ? OTROS_LABEL : label}</th>)}</tr>
+                      <tr>{section6ColsFiltered.map(([, label]) => <th key={`s6-${label}`}>{label}</th>)}</tr>
                     </thead>
                     <tbody>
                       {section6RowsWithTotals.map((row, idx) => (
@@ -3854,7 +3880,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
                     </tbody>
                   </table>
                 </div>
-                {section6OtrosNote && <p className="assistance-otros-note"><strong>{OTROS_LABEL}:</strong> {section6OtrosNote}</p>}
+                {section6OtrosNote && <p className="assistance-otros-note">{section6OtrosNote}</p>}
               </>
 
             )}
@@ -3873,7 +3899,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
               <div className="table-wrap">
                 <table>
                   <thead>
-                    <tr>{section6SNDGIRDColsFiltered.map(([key, label]) => <th key={`s6-${label}`}>{key === OTROS_KEY && section6SNDGIRDOtrosNote ? OTROS_LABEL : label}</th>)}</tr>
+                    <tr>{section6SNDGIRDColsFiltered.map(([, label]) => <th key={`s6-${label}`}>{label}</th>)}</tr>
                   </thead>
                   <tbody>
                     {section6SNDGIRDRowsWithTotals.map((row, idx) => (
@@ -3884,7 +3910,36 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
                   </tbody>
                 </table>
               </div>
-              {section6SNDGIRDOtrosNote && <p className="assistance-otros-note"><strong>{OTROS_LABEL}:</strong> {section6SNDGIRDOtrosNote}</p>}
+              {section6SNDGIRDOtrosNote && <p className="assistance-otros-note">{section6SNDGIRDOtrosNote}</p>}
+              </>
+            )}
+
+            {!isReport24h && tipo === 'lluvias' && bonosTable.visible && (
+              <>
+                <div className="block-title pt-4">6.3 Bonos MTDH</div>
+                <p>El MTDH registra <strong>{formatInt(bonosTable.total)}</strong> {bonosTable.bonosText}, conforme al siguiente detalle:</p>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>{bonosTable.columns.map((column) => <th key={`bonos-${column.key}`}>{column.label}</th>)}</tr>
+                    </thead>
+                    <tbody>
+                      {bonosTable.rows.map((row, idx) => (
+                        <tr key={`bonos-${idx}`}>
+                          {bonosTable.columns.map((column) => (
+                            <td key={`bonos-${idx}-${column.key}`}>{column.type === 'number' ? formatInt(row?.[column.key]) : row?.[column.key] ?? ''}</td>
+                          ))}
+                        </tr>
+                      ))}
+                      <tr className="total-row">
+                        {bonosTable.columns.map((column, index) => (
+                          <td key={`bonos-total-${column.key}`}>{column.type === 'number' ? formatInt(bonosTable.totals[column.key]) : index === 0 ? 'Total' : ''}</td>
+                        ))}
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                {bonosDetalleNote && <p className="assistance-otros-note">{bonosDetalleNote}</p>}
               </>
             )}
 

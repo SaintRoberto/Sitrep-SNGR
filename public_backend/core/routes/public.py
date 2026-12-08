@@ -18,6 +18,7 @@ from ..services.afectaciones_service import (
     get_alojamientos_temporales_implementados_por_lluvias,
     get_asistencia_humanitaria_por_lluvias_SNDGIRD,
     get_personas_fallecidas_por_lluvias,
+    get_bonos_por_lluvias,
     get_eventos_lluvias_total_por_mes,
     get_cuerpos_hidricos_por_estado,
     get_niveles_alerta_por_lluvias,
@@ -1038,6 +1039,89 @@ def detalle2_sitrep_provincial_lluvias():
         return jsonify({"cantidad": cantidad, "total": len(data), "items": data}), 200
     except AfectacionesServiceError as error:
         return jsonify({"error": str(error), "details": error.details}), 500
+
+
+@public_bp.get("/bonos-por-lluvias")
+@require_api_key
+def bonos_por_lluvias():
+    """Bonos del MTDH por provincia (SITREP nacional) y su detalle
+    ---
+    tags:
+      - Asistencia Humanitaria
+    parameters:
+      - in: query
+        name: desde
+        type: string
+        required: false
+      - in: query
+        name: hasta
+        type: string
+        required: false
+      - in: query
+        name: api_key
+        type: string
+        required: true
+    responses:
+      200:
+        description: Bonos por provincia y detalleBonos
+      500:
+        description: Error en base de datos
+    """
+    desde, hasta, error_response, status_code = _parse_sitrep_date_range()
+    if error_response is not None:
+        return error_response, status_code
+    try:
+        data, detalle_bonos = get_bonos_por_lluvias(desde, hasta)
+        return _jsonify_preserving_order({"total": len(data), "items": data, "detalleBonos": detalle_bonos})
+    except AfectacionesServiceError as error:
+        return jsonify({"error": "Database query failed", "details": error.details}), 500
+
+
+@public_bp.get("/sitrep-provincial-lluvias/bonos")
+@require_api_key
+def bonos_sitrep_provincial_lluvias():
+    """Bonos del MTDH por cantón de una provincia (SITREP provincial) y su detalle
+    ---
+    tags:
+      - Asistencia Humanitaria
+    parameters:
+      - in: query
+        name: ProvinciaID
+        type: integer
+        required: true
+      - in: query
+        name: desde
+        type: string
+        required: false
+      - in: query
+        name: hasta
+        type: string
+        required: false
+      - in: query
+        name: api_key
+        type: string
+        required: true
+    responses:
+      200:
+        description: Bonos por cantón y detalleBonos
+      400:
+        description: ProvinciaID faltante o inválido
+      500:
+        description: Error en base de datos
+    """
+    provincia_id, error_response, status_code = _parse_provincia_id_optional()
+    if error_response is not None:
+        return error_response, status_code
+    if provincia_id is None:
+        return jsonify({"error": "ProvinciaID is required"}), 400
+    desde, hasta, error_response, status_code = _parse_sitrep_date_range()
+    if error_response is not None:
+        return error_response, status_code
+    try:
+        data, detalle_bonos = get_bonos_por_lluvias(desde, hasta, provincia_id)
+        return _jsonify_preserving_order({"total": len(data), "items": data, "detalleBonos": detalle_bonos})
+    except AfectacionesServiceError as error:
+        return jsonify({"error": "Database query failed", "details": error.details}), 500
 
 
 @public_bp.get("/sitrep-provincial-lluvias/asistencia-evento")

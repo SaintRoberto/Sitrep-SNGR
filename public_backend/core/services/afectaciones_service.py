@@ -239,6 +239,20 @@ def get_asistencia_humanitaria_por_lluvias_SNDGIRD(desde, hasta, provincia_id=No
         raise AfectacionesServiceError("Database query failed", details=details) from db_error
 
 
+def get_bonos_por_lluvias(desde, hasta, provincia_id=None):
+    """Bonos del MTDH (spSitRepNac/Prov-Lluvias-Bonos): devuelve (filas, detalle)."""
+    try:
+        return _run_sitrep_procedure_with_detail("Lluvias-Bonos", [desde, hasta], provincia_id)
+    except pymysql.MySQLError as db_error:
+        details = {
+            "mysql_error": str(db_error),
+            "desde": desde,
+            "hasta": hasta,
+            "provincia_id": provincia_id,
+        }
+        raise AfectacionesServiceError("Database query failed", details=details) from db_error
+
+
 def get_personas_fallecidas_por_lluvias(desde, hasta, provincia_id=None):
     try:
         return _run_sitrep_procedure("Lluvias-Fallecidos", [desde, hasta], provincia_id)

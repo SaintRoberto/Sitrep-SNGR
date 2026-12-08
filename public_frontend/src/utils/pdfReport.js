@@ -19,7 +19,8 @@ import {
 import { aggregateRoadCategories, isUndefinedRoadCategory, roadColumnLayout, roadKilometersTotal } from './roadCategorySummary.js'
 import { PATRIMONY_ICON, PATRIMONY_LABEL, patrimonyTotal } from './patrimony.js'
 import { sitrepFileName } from './sitrepFileName.js'
-import { OTROS_KEY, OTROS_LABEL, otrosNote } from './assistanceOtros.js'
+import { otrosNote } from './assistanceOtros.js'
+import { buildBonosTable, bonosDetail } from './bonosTable.js'
 import { manualHeaderLines } from './manualHydroBulletin.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
@@ -1544,7 +1545,7 @@ function renderTemporaryShelters(doc, currentY, openItems, closedItems, implemen
 }
 
 function renderAssistanceTable(doc, currentY, items, introSegments, metadata, otrosDetail = '') {
-  const note = otrosNote(items, otrosDetail)
+  const note = otrosNote(otrosDetail)
   if (!items.length || sum(items, 'Total Bienes') <= 0) return currentY
   currentY = renderRichParagraph(doc, currentY, introSegments, {
     fontSize: 8.4,
@@ -1558,24 +1559,42 @@ function renderAssistanceTable(doc, currentY, items, introSegments, metadata, ot
     excludeKeys: metadata.reportScope === 'provincial'
       ? ['ProvinciaID', 'Provincia', 'Provincias', 'CantonID']
       : ['ProvinciaID', 'CantonID'],
-    columnLabels: {
-      ...(metadata.reportScope === 'provincial' ? { Canton: 'Cantón' } : {}),
-      ...(note ? { [OTROS_KEY]: OTROS_LABEL } : {}),
-    },
+    columnLabels: metadata.reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
     excludePattern: /bono/i,
     shortHeaders: true,
     total: true,
     fontSize: 5.6,
   })
   currentY = sourceLine(doc, currentY, metadata)
-  // Nota "* Otros": qué comprende la categoría Otros (2do conjunto del SP).
-  if (note) currentY = renderRichParagraph(doc, currentY + 1, [{ text: `${OTROS_LABEL}:`, bold: true }, { text: note }], { fontSize: 6.6, lineHeight: 3.2, estimatedHeight: 8 })
+  // Detalle de la categoría Otros (campo detalleOtros del servicio), tal cual.
+  if (note) currentY = renderRichParagraph(doc, currentY + 1, [{ text: note }], { fontSize: 6.6, lineHeight: 3.2, estimatedHeight: 8 })
   return currentY + 2
 }
 
-function renderAssistance(doc, currentY, sngr, sndgird, metadata, otrosDetails = {}) {
+// Tabla de bonos del MTDH (debajo de la SNDGIRD) con su "Detalle Bonos".
+// La frase y el inicio de la tabla van juntos en la misma hoja.
+function renderBonosTable(doc, currentY, bonos, detail, metadata) {
+  currentY = renderRichParagraph(doc, currentY, [
+    { text: 'El MTDH registra' },
+    { text: fmt(bonos.total), bold: true },
+    { text: `${bonos.bonosText}, conforme al siguiente detalle:` },
+  ], { fontSize: 8.4, lineHeight: 4, estimatedHeight: 40 })
+  currentY = renderGenericTable(doc, currentY, bonos.rows, {
+    columns: bonos.columns,
+    vertical: false,
+    total: true,
+    fontSize: 5.6,
+  })
+  currentY = sourceLine(doc, currentY, metadata)
+  const note = bonosDetail(detail)
+  if (note) currentY = renderRichParagraph(doc, currentY + 1, [{ text: note }], { fontSize: 6.6, lineHeight: 3.2, estimatedHeight: 8 })
+  return currentY + 2
+}
+
+function renderAssistance(doc, currentY, sngr, sndgird, metadata, otrosDetails = {}, bonosItems = [], bonosDetalle = '') {
   const hasSngr = sngr.length && sum(sngr, 'Total Bienes') > 0, hasSndgird = sndgird.length && sum(sndgird, 'Total Bienes') > 0
-  if (!hasSngr && !hasSndgird) return currentY
+  const bonos = buildBonosTable(bonosItems, metadata.reportScope === 'provincial')
+  if (!hasSngr && !hasSndgird && !bonos.visible) return currentY
   currentY = renderSectionTitle(doc, currentY +2, '6', 'Asistencia Humanitaria')
   if (hasSngr) currentY = renderAssistanceTable(doc, currentY, sngr, [
     { text: 'Por eventos producidos por lluvias desde el' },
@@ -1593,6 +1612,7 @@ function renderAssistance(doc, currentY, sngr, sndgird, metadata, otrosDetails =
     { text: 'ha entregado a la población un total de' },
     { text: `${fmt(sum(sndgird, 'Total Bienes'))} bienes de asistencia:`, bold: true },
   ], metadata, otrosDetails.sndgird)
+  if (bonos.visible) currentY = renderBonosTable(doc, currentY, bonos, bonosDetalle, metadata)
   return currentY
 }
 
@@ -2126,6 +2146,33 @@ function renderProvinceImpactMap(doc, currentY, items, analystName, analystEmail
     })
   }
 
+  if (reportScope === 'provincial') {
+    // SITREP provincial: escala como en el HTML, franja horizontal debajo del mapa.
+    const stripY = mapY + mapHeight + 3
+    const stripHeight = 14
+    doc.setFillColor(255, 255, 255)
+    doc.setDrawColor(143, 177, 216)
+    doc.roundedRect(PAGE.left, stripY, PAGE.contentWidth, stripHeight, 1, 1, 'FD')
+    font(doc, 'bold', 6.2, C.navy)
+    doc.text('Escala de afectación (Población impactada)', PAGE.left + 3, stripY + 4.2)
+    const entries = impactLegend()
+    const columnWidth = (PAGE.contentWidth - 6) / entries.length
+    entries.forEach((entry, index) => {
+      const entryX = PAGE.left + 3 + index * columnWidth
+      const entryY = stripY + 6.5
+      doc.setFillColor(...entry.color.rgb)
+      doc.setDrawColor(213, 221, 232)
+      doc.rect(entryX, entryY, 7, 4.5, 'FD')
+      font(doc, 'normal', 5.0, C.navy)
+      doc.text(entry.label, entryX + 8.5, entryY + 3.1)
+    })
+    currentY = stripY + stripHeight + 5
+    font(doc, 'bold', 6.2, C.black)
+    doc.text('SitRep generado por la Dirección de Monitoreo de Eventos Adversos de la Secretaría Nacional de Gestión de Riesgos.', PAGE.width / 2, currentY, { align: 'center' })
+    currentY += 7
+    return renderSitrepSignoffs(doc, currentY, analystName, analystEmail)
+  }
+
   const legendWidth = 36
   const legendHeight = 55
   const legendX = mapX + mapWidth - legendWidth
@@ -2159,6 +2206,7 @@ export async function buildEventosLluviasPdf({
   nationalCoeItems = [], provincialCoeItems = [], municipalCoeItems = [], parishCoeItems = [],
   highImpactEvents = [], personasFallecidasItems = [],
   asistenciaOtrosDetalle = '', asistenciaSNDGIRDOtrosDetalle = '',
+  bonosItems = [], bonosDetalle = '',
   analystName = '',
   analystEmail = '',
   report24h = false,
@@ -2191,7 +2239,7 @@ export async function buildEventosLluviasPdf({
   if (!report24h) currentY = renderMonthlySummary(doc, currentY, eventosMesItems, metadata)
   if (!report24h) currentY = renderDeceasedPeople(doc, currentY, personasFallecidasItems, metadata)
   if (!report24h) currentY = renderTemporaryShelters(doc, currentY, alojamientosItems, alojamientosCerradosItems, alojamientosImplementadosItems, metadata)
-  if (!report24h) currentY = renderAssistance(doc, currentY, asistenciaItems, asistenciaSNDGIRDItems, metadata, { sngr: asistenciaOtrosDetalle, sndgird: asistenciaSNDGIRDOtrosDetalle })
+  if (!report24h) currentY = renderAssistance(doc, currentY, asistenciaItems, asistenciaSNDGIRDItems, metadata, { sngr: asistenciaOtrosDetalle, sndgird: asistenciaSNDGIRDOtrosDetalle }, bonosItems, bonosDetalle)
   if (!report24h) currentY = renderDeclarations(doc, currentY, alertDeclarations, emergencyDeclarations, nationalCoeItems, provincialCoeItems, municipalCoeItems, parishCoeItems, metadata, reportScope, provinceName)
   currentY = renderHighImpactEvents(doc, currentY, highImpactEvents, metadata, report24h)
   if (!report24h) renderProvinceImpactMap(doc, currentY, items, analystName, analystEmail, reportScope, provinceName)

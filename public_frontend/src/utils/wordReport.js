@@ -45,7 +45,8 @@ import {
 import { aggregateRoadCategories, isUndefinedRoadCategory, roadColumnLayout, roadKilometersTotal } from './roadCategorySummary.js'
 import { PATRIMONY_ICON, PATRIMONY_LABEL, patrimonyTotal } from './patrimony.js'
 import { sitrepFileName } from './sitrepFileName.js'
-import { OTROS_KEY, OTROS_LABEL, otrosNote } from './assistanceOtros.js'
+import { otrosNote } from './assistanceOtros.js'
+import { buildBonosTable, bonosDetail } from './bonosTable.js'
 import { manualHeaderLines } from './manualHydroBulletin.js'
 
 const COLORS = {
@@ -1011,7 +1012,7 @@ function cantonMapImage(items, provinceName) {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
   canvas.width = 900
-  canvas.height = 900
+  canvas.height = 1010
   const context = canvas.getContext('2d')
   const cantons = provinceCantons(provinceName)
   const summary = buildCantonImpactMap(items)
@@ -1053,24 +1054,30 @@ function cantonMapImage(items, provinceName) {
     const [x, y] = cantonLabelPoint(canton, project)
     context.fillText(canton.name.toUpperCase(), x, y, 105)
   })
+  // Escala de afectación como en el HTML: franja horizontal debajo del mapa.
   const legend = impactLegend()
-  context.fillStyle = 'rgba(255,255,255,0.94)'
+  const stripX = 20, stripY = 912, stripWidth = 860, stripHeight = 86
+  context.fillStyle = '#FFFFFF'
   context.strokeStyle = '#8FB1D8'
-  context.fillRect(585, 610, 285, 210)
-  context.strokeRect(585, 610, 285, 210)
+  context.lineWidth = 1.5
+  context.fillRect(stripX, stripY, stripWidth, stripHeight)
+  context.strokeRect(stripX, stripY, stripWidth, stripHeight)
   context.fillStyle = '#1F3C69'
   context.textAlign = 'left'
-  context.font = 'bold 15px Arial Narrow, Arial, sans-serif'
-  context.fillText('Escala de afectación', 602, 637)
+  context.font = 'bold 16px Arial Narrow, Arial, sans-serif'
+  context.fillText('Escala de afectación (Población impactada)', stripX + 16, stripY + 28)
+  const columnWidth = (stripWidth - 32) / legend.length
   legend.forEach((entry, index) => {
-    const y = 657 + index * 25
+    const x = stripX + 16 + index * columnWidth
+    const y = stripY + 44
     context.fillStyle = entry.color.hex
-    context.fillRect(603, y, 32, 17)
+    context.fillRect(x, y, 34, 24)
     context.strokeStyle = '#D5DDE8'
-    context.strokeRect(603, y, 32, 17)
+    context.lineWidth = 1
+    context.strokeRect(x, y, 34, 24)
     context.fillStyle = '#1F3C69'
     context.font = '13px Arial Narrow, Arial, sans-serif'
-    context.fillText(entry.label, 644, y + 14)
+    context.fillText(entry.label, x + 42, y + 17, columnWidth - 48)
   })
   return canvas.toDataURL('image/png')
 }
@@ -1494,6 +1501,7 @@ export async function buildEventosLluviasWord({
   nationalCoeItems = [], provincialCoeItems = [], municipalCoeItems = [], parishCoeItems = [], highImpactEvents = [],
   personasFallecidasItems = [],
   asistenciaOtrosDetalle = '', asistenciaSNDGIRDOtrosDetalle = '',
+  bonosItems = [], bonosDetalle = '',
   analystName = '', analystEmail = '', publishedAt = new Date(), startDate = null, endDate = null, assetBaseUrl = null,
   report24h = false,
   reportScope = 'national',
@@ -1845,7 +1853,8 @@ export async function buildEventosLluviasWord({
     )
   }
 
-  if (!report24h && ((asistenciaItems.length && sum(asistenciaItems, 'Total Bienes')) || (asistenciaSNDGIRDItems.length && sum(asistenciaSNDGIRDItems, 'Total Bienes')))) {
+  const bonos = buildBonosTable(bonosItems, reportScope === 'provincial')
+  if (!report24h && ((asistenciaItems.length && sum(asistenciaItems, 'Total Bienes')) || (asistenciaSNDGIRDItems.length && sum(asistenciaSNDGIRDItems, 'Total Bienes')) || bonos.visible)) {
     children.push(sectionTitle('6', 'Asistencia Humanitaria'))
     if (asistenciaItems.length && sum(asistenciaItems, 'Total Bienes')) {
       children.push(paragraphFromSegments([['Por eventos producidos por lluvias desde el ', false], [metadata.startLong, true], [' hasta el ', false], [`${metadata.endLong}, `, true], ['la SNGR ha entregado a la población un total de ', false], [`${fmt(sum(asistenciaItems, 'Total Bienes'))} bienes de asistencia:`, true]]))
@@ -1856,17 +1865,14 @@ export async function buildEventosLluviasWord({
         excludeKeys: reportScope === 'provincial'
           ? ['ProvinciaID', 'Provincia', 'Provincias', 'CantonID']
           : ['ProvinciaID', 'CantonID'],
-        columnLabels: {
-          ...(reportScope === 'provincial' ? { Canton: 'Cantón' } : {}),
-          ...(otrosNote(asistenciaItems, asistenciaOtrosDetalle) ? { [OTROS_KEY]: OTROS_LABEL } : {}),
-        },
+        columnLabels: reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
         horizontalKeys: reportScope === 'provincial' ? ['Canton'] : undefined,
         excludePattern: /bono/i,
         shortHeaders: true,
       })
       children.push(sourceLine(metadata))
-      // Nota "* Otros": qué comprende la categoría Otros (2do conjunto del SP).
-      if (otrosNote(asistenciaItems, asistenciaOtrosDetalle)) children.push(paragraphFromSegments([{ text: `${OTROS_LABEL}: `, bold: true, size: 16 }, { text: otrosNote(asistenciaItems, asistenciaOtrosDetalle), bold: false, size: 16 }], { alignment: AlignmentType.LEFT, after: 160 }))
+      // Detalle de la categoría Otros (campo detalleOtros del servicio), tal cual.
+      if (otrosNote(asistenciaOtrosDetalle)) children.push(paragraphFromSegments([{ text: otrosNote(asistenciaOtrosDetalle), bold: false, size: 16 }], { alignment: AlignmentType.LEFT, after: 160 }))
     }
     if (asistenciaSNDGIRDItems.length && sum(asistenciaSNDGIRDItems, 'Total Bienes')) {
       children.push(paragraphFromSegments([['El resto del SNDGIRD ha entregado a la población un total de ', false], [`${fmt(sum(asistenciaSNDGIRDItems, 'Total Bienes'))} bienes de asistencia:`, true]]))
@@ -1877,17 +1883,21 @@ export async function buildEventosLluviasWord({
         excludeKeys: reportScope === 'provincial'
           ? ['ProvinciaID', 'Provincia', 'Provincias', 'CantonID']
           : ['ProvinciaID', 'CantonID'],
-        columnLabels: {
-          ...(reportScope === 'provincial' ? { Canton: 'Cantón' } : {}),
-          ...(otrosNote(asistenciaSNDGIRDItems, asistenciaSNDGIRDOtrosDetalle) ? { [OTROS_KEY]: OTROS_LABEL } : {}),
-        },
+        columnLabels: reportScope === 'provincial' ? { Canton: 'Cantón' } : undefined,
         horizontalKeys: reportScope === 'provincial' ? ['Canton'] : undefined,
         excludePattern: /bono/i,
         shortHeaders: true,
       })
       children.push(sourceLine(metadata))
-      // Nota "* Otros": qué comprende la categoría Otros (2do conjunto del SP).
-      if (otrosNote(asistenciaSNDGIRDItems, asistenciaSNDGIRDOtrosDetalle)) children.push(paragraphFromSegments([{ text: `${OTROS_LABEL}: `, bold: true, size: 16 }, { text: otrosNote(asistenciaSNDGIRDItems, asistenciaSNDGIRDOtrosDetalle), bold: false, size: 16 }], { alignment: AlignmentType.LEFT, after: 160 }))
+      // Detalle de la categoría Otros (campo detalleOtros del servicio), tal cual.
+      if (otrosNote(asistenciaSNDGIRDOtrosDetalle)) children.push(paragraphFromSegments([{ text: otrosNote(asistenciaSNDGIRDOtrosDetalle), bold: false, size: 16 }], { alignment: AlignmentType.LEFT, after: 160 }))
+    }
+    // Tabla de bonos del MTDH con su "Detalle Bonos" debajo.
+    if (bonos.visible) {
+      children.push(paragraphFromSegments([['El MTDH registra ', false], [fmt(bonos.total), true], [` ${bonos.bonosText}, conforme al siguiente detalle:`, false]]))
+      addGenericTable(children, bonos.rows, [], true, { columns: bonos.columns.map((column) => (column.type === 'number' ? { ...column, integer: true } : column)) })
+      children.push(sourceLine(metadata))
+      if (bonosDetail(bonosDetalle)) children.push(paragraphFromSegments([{ text: bonosDetail(bonosDetalle), bold: false, size: 16 }], { alignment: AlignmentType.LEFT, after: 160 }))
     }
   }
 
@@ -2107,7 +2117,8 @@ export async function buildEventosLluviasWord({
       ? cantonMapImage(items, provinceName)
       : provinceMapImage(items)
     if (mapImage) children.push(new Paragraph({
-      children: [new ImageRun({ type: 'png', data: mapImage, transformation: { width: 590, height: 590 } })],
+      // El mapa provincial lleva la escala debajo (lienzo de 900x1010).
+      children: [new ImageRun({ type: 'png', data: mapImage, transformation: reportScope === 'provincial' ? { width: 590, height: 662 } : { width: 590, height: 590 } })],
       alignment: AlignmentType.CENTER,
       spacing: { after: 90 },
     }))
