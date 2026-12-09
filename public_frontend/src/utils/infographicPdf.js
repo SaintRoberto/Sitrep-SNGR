@@ -24,6 +24,7 @@ import {
 } from './cantonImpactMap.js'
 import { sitrepFileName } from './sitrepFileName.js'
 import { manualHeaderLines } from './manualHydroBulletin.js'
+import { renderFittedFreeBlocks } from './freeBulletinLayout.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
 
@@ -680,10 +681,22 @@ function renderProvinceChart(doc, items) {
   doc.text('Personas Impactadas', legendX + 40, legendY)
 }
 
+// Recuadro (mm) del boletín en la página 1, debajo de la banda "Situación meteorológica".
+const INFO_HYDRO_BOX = { x: 131, y: 160, width: 157, height: 35.5 }
+
 function renderHydrometeorology(doc, data) {
   sectionBand(doc, 129, 152, 161, 'Situación meteorológica', true)
   if (!data) {
     font(doc, 'normal', FONT_SIZE.text14px, COLORS.gray); doc.text('No se adjuntó boletín hidrometeorológico.', 132, 165)
+    return
+  }
+  // Boletín libre: el contenido de la infografía (o, si no se armó, el del SITREP)
+  // se reduce en la misma proporción hasta entrar en el recuadro.
+  if (data.format === 'manual' && Array.isArray(data.blocks)) {
+    renderFittedFreeBlocks(doc, data.infoBlocks?.length ? data.infoBlocks : data.blocks, INFO_HYDRO_BOX, {
+      baseSize: 6.4,
+      setFont: (style, size) => font(doc, style, size, COLORS.black),
+    })
     return
   }
   if (data.format === 'manual' && data.manual) {
@@ -1080,6 +1093,17 @@ export async function buildInfographicPdf(options = {}) {
   renderCoeAndDeclarations(doc, normalized, assets)
   decorate(doc, assets, meta)
   return doc
+}
+
+// Vista previa del recuadro "Situación meteorológica" (formulario de boletines).
+let previewAssetsPromise = null
+export async function buildInfographicHydroPreviewPdf(hydrometeorology, assetBaseUrl = null) {
+  previewAssetsPromise ||= loadAssets(assetBaseUrl).catch((error) => { previewAssetsPromise = null; throw error })
+  const assets = await previewAssetsPromise
+  const doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true })
+  registerFonts(doc, assets)
+  renderHydrometeorology(doc, hydrometeorology)
+  return { doc, crop: { x: 127, y: 150, width: 165, height: 47.5 } }
 }
 
 export async function exportInfographicPdf(options = {}) {

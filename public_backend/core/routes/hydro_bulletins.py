@@ -49,9 +49,12 @@ def _validate(datos):
 # Boletín libre (editor tipo Word): bloques de texto e imágenes PNG en cualquier orden.
 def _validate_free(datos):
     blocks = datos.get("blocks")
+    info_blocks = datos.get("infoBlocks", [])
     if not isinstance(blocks, list) or not blocks:
         return "El boletín está vacío"
-    for block in blocks:
+    if not isinstance(info_blocks, list):
+        return "El contenido de la infografía no es válido"
+    for block in blocks + info_blocks:
         if not isinstance(block, dict):
             return "El contenido del boletín no es válido"
         if block.get("type") == "images":

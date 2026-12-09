@@ -11,6 +11,7 @@ import { buildProvinceImpactMap, ECUADOR_PROVINCES, impactColor, impactLegend, p
 import { buildCantonImpactMap, cantonImpactValue, cantonLabelPoint, cantonMapBounds, cantonPathData, cantonProjection, provinceCantons } from './cantonImpactMap.js'
 import { sitrepFileName } from './sitrepFileName.js'
 import { manualHeaderLines } from './manualHydroBulletin.js'
+import { estimateFreeBlocksScale, freeImageSizes } from './freeBulletinLayout.js'
 
 const C = { navy: '1F3C69', dark: '092A5B', blue: '3167B0', pale: 'DDE6F4', orange: 'F17121', red: 'EC1822', gray: '6C7582', white: 'FFFFFF', black: '141920', line: 'CDD6E2' }
 const NONE = Object.fromEntries(['top', 'bottom', 'left', 'right', 'insideHorizontal', 'insideVertical'].map((side) => [side, { style: BorderStyle.NONE, size: 0, color: C.white }]))
@@ -231,11 +232,38 @@ function provinceTable(options) {
     return cell([p([run(value, { bold: ri === 0 || isTotal, color: isTotal ? C.white : C.black, size: 10 })], { align: ri === 0 || ci ? AlignmentType.CENTER : AlignmentType.LEFT })], { width: widths[ci], fill, margin: 12 })
   })), widths)
 }
+// Boletín libre (editor tipo Word): el contenido se reduce en la misma proporción
+// para entrar en el recuadro de "Situación meteorológica" (≈ alto del gráfico vecino).
+const FREE_ALIGN = { left: AlignmentType.LEFT, center: AlignmentType.CENTER, right: AlignmentType.RIGHT, justify: AlignmentType.JUSTIFIED }
+const MM_TO_PX = 96 / 25.4
+function freeHydro(blocks, width) {
+  const box = { x: 0, y: 0, width: width / 56.7 - 2, height: 46 }
+  const basePt = 9
+  const scales = estimateFreeBlocksScale(blocks, box, basePt)
+  const size = Math.max(7, Math.round(basePt * scales.text * 2))
+  return blocks.map((block) => {
+    const align = FREE_ALIGN[block.align] || AlignmentType.LEFT
+    if (block.type === 'images') {
+      const sizes = freeImageSizes(block, box.width, 1.6 * scales.text, box.height, scales.image)
+      return p(sizes.flatMap((item, index) => [
+        ...(index ? [run(' ', { size })] : []),
+        new ImageRun({ data: item.image.src, type: 'png', transformation: { width: Math.max(1, Math.round(item.width * MM_TO_PX)), height: Math.max(1, Math.round(item.height * MM_TO_PX)) } }),
+      ]), { align: align === AlignmentType.JUSTIFIED ? AlignmentType.CENTER : align, after: 20 })
+    }
+    if (!block.runs.length) return p([run('', { size })], { after: 0 })
+    return p([
+      ...(block.bullet ? [run('•  ', { bold: true, size })] : []),
+      ...block.runs.map((item) => run(item.text, { bold: item.bold, italics: item.italic, size })),
+    ], { align, after: 20 })
+  })
+}
+
 // Tamaño de letra (medios puntos) del texto de la situación meteorológica.
 const HYDRO_TEXT_SIZE = 18
 function hydro(options, width) {
   const mapWidth = 1700
   const data = options.hydrometeorology; if (!data) return [p([run('No se adjuntó boletín hidrometeorológico.', { color: C.gray })])]
+  if (data.format === 'manual' && Array.isArray(data.blocks)) return freeHydro(data.infoBlocks?.length ? data.infoBlocks : data.blocks, width)
   const images = data.type === 'forecast'
     ? [
         ...(data.maps || []).map((map) => ({ label: map.region, value: map.image, aspectRatio: map.aspectRatio })),

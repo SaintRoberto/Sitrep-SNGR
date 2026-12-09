@@ -22,6 +22,7 @@ import { sitrepFileName } from './sitrepFileName.js'
 import { otrosNote } from './assistanceOtros.js'
 import { buildBonosTable, bonosDetail } from './bonosTable.js'
 import { manualHeaderLines } from './manualHydroBulletin.js'
+import { drawFreeImages, drawFreeLine, freeImageSizes, layoutFreeRuns } from './freeBulletinLayout.js'
 
 const JsPDF = jsPDFPackage.jsPDF || jsPDFPackage
 
@@ -724,93 +725,29 @@ function justifiedText(doc, text, x, y, width, lineHeight) {
 
 // Boletín del INAMHI libre (editor tipo Word): párrafos e imágenes en el orden ingresado.
 const FREE_TEXT = { size: 7.6, lineHeight: 3.35, bulletIndent: 5, imageGap: 2 }
-
-function freeRunStyle(run) {
-  return run.bold ? 'bold' : run.italic ? 'italic' : 'normal'
-}
-
-// Reparte las palabras de un párrafo (con su estilo) en líneas del ancho dado.
-function layoutFreeRuns(doc, runs, width) {
-  const lines = [[]]
-  let lineWidth = 0
-  // El espacio entre palabras puede quedar al final de un tramo (ej. "con " + negrita).
-  let spaceBefore = false
-  runs.forEach((run) => {
-    const style = freeRunStyle(run)
-    font(doc, style, FREE_TEXT.size)
-    const spaceWidth = doc.getTextWidth(' ')
-    run.text.split(/(\s+)/).forEach((piece) => {
-      if (!piece) return
-      if (/^\s+$/.test(piece)) { spaceBefore = true; return }
-      const wordWidth = doc.getTextWidth(piece)
-      let line = lines[lines.length - 1]
-      const gap = line.length && spaceBefore ? spaceWidth : 0
-      if (line.length && lineWidth + gap + wordWidth > width) {
-        line = []
-        lines.push(line)
-        lineWidth = 0
-      }
-      const space = line.length && spaceBefore ? spaceWidth : 0
-      line.push({ text: piece, style, width: wordWidth, space })
-      lineWidth += space + wordWidth
-      spaceBefore = false
-    })
-  })
-  return lines.filter((line) => line.length)
-}
-
-function drawFreeLine(doc, line, left, y, width, align, isLast) {
-  const natural = line.reduce((total, word) => total + word.space + word.width, 0)
-  const gaps = line.filter((word) => word.space).length
-  const justify = align === 'justify' && !isLast && gaps > 0
-  const extra = justify ? (width - natural) / gaps : 0
-  let x = align === 'center' ? left + (width - natural) / 2 : align === 'right' ? left + width - natural : left
-  line.forEach((word) => {
-    x += word.space ? word.space + extra : 0
-    font(doc, word.style, FREE_TEXT.size, C.black)
-    doc.text(word.text, x, y)
-    x += word.width
-  })
-}
-
-// Tamaños (mm) de una fila de imágenes: el ancho elegido en el editor, sin pasar
-// del ancho de la página ni de una página de alto.
-function freeImageSizes(block) {
-  const maxHeight = PAGE.bottom - PAGE.top - 12
-  let sizes = block.images.map((image) => {
-    const width = PAGE.contentWidth * image.width / 100
-    return { image, width, height: width / (image.aspectRatio || 1) }
-  })
-  const total = sizes.reduce((sum, item) => sum + item.width, 0) + FREE_TEXT.imageGap * (sizes.length - 1)
-  const tallest = Math.max(...sizes.map((item) => item.height))
-  const scale = Math.min(1, (PAGE.contentWidth - FREE_TEXT.imageGap * (sizes.length - 1)) / (total - FREE_TEXT.imageGap * (sizes.length - 1)), maxHeight / tallest)
-  if (scale < 1) sizes = sizes.map((item) => ({ ...item, width: item.width * scale, height: item.height * scale }))
-  return sizes
-}
+// En el SITREP no hay cursiva negrita: se usa la negrita.
+const freeFont = (doc) => (style, size) => font(doc, style === 'bolditalic' ? 'bold' : style, size, C.black)
 
 function renderFreeImages(doc, currentY, block) {
-  const sizes = freeImageSizes(block)
-  const rowWidth = sizes.reduce((sum, item) => sum + item.width, 0) + FREE_TEXT.imageGap * (sizes.length - 1)
+  const sizes = freeImageSizes(block, PAGE.contentWidth, FREE_TEXT.imageGap, PAGE.bottom - PAGE.top - 12)
   const rowHeight = Math.max(...sizes.map((item) => item.height))
   let top = currentY - 2.4
   if (top + rowHeight > PAGE.bottom) {
     doc.addPage('a4', 'portrait')
     top = PAGE.top - 2.4
   }
-  let x = block.align === 'center' || block.align === 'justify' ? PAGE.left + (PAGE.contentWidth - rowWidth) / 2
-    : block.align === 'right' ? PAGE.left + PAGE.contentWidth - rowWidth : PAGE.left
-  sizes.forEach((item) => {
-    doc.addImage(item.image.src, 'PNG', x, top, item.width, item.height)
-    x += item.width + FREE_TEXT.imageGap
-  })
+  drawFreeImages(doc, sizes, PAGE.left, top, PAGE.contentWidth, block.align, FREE_TEXT.imageGap)
   return top + rowHeight + FREE_TEXT.lineHeight + 1.5
 }
 
 function renderFreeHydrometeorology(doc, currentY, blocks) {
   if (!blocks.length) return currentY
+  const setFont = freeFont(doc)
   // El título de la sección no queda solo al final de una página.
   const first = blocks[0]
-  const firstHeight = first.type === 'images' ? Math.max(...freeImageSizes(first).map((item) => item.height)) : FREE_TEXT.lineHeight * 3
+  const firstHeight = first.type === 'images'
+    ? Math.max(...freeImageSizes(first, PAGE.contentWidth, FREE_TEXT.imageGap, PAGE.bottom - PAGE.top - 12).map((item) => item.height))
+    : FREE_TEXT.lineHeight * 3
   currentY = ensurePageSpace(doc, currentY, Math.min(firstHeight, 120) + 13)
   currentY = renderSectionTitle(doc, currentY + 2, '2', 'Situación Hidrometeorológica actual')
   blocks.forEach((block) => {
@@ -824,19 +761,31 @@ function renderFreeHydrometeorology(doc, currentY, blocks) {
     }
     const indent = block.bullet ? FREE_TEXT.bulletIndent : 0
     const width = PAGE.contentWidth - indent
-    const lines = layoutFreeRuns(doc, block.runs, width)
+    const lines = layoutFreeRuns(doc, block.runs, width, FREE_TEXT.size, setFont)
     lines.forEach((line, index) => {
       currentY = ensurePageSpace(doc, currentY, FREE_TEXT.lineHeight)
       if (index === 0 && block.bullet) {
         font(doc, 'bold', FREE_TEXT.size, C.black)
         doc.text('•', PAGE.left + 1.6, currentY)
       }
-      drawFreeLine(doc, line, PAGE.left + indent, currentY, width, block.align, index === lines.length - 1)
+      drawFreeLine(doc, line, PAGE.left + indent, currentY, width, block.align, index === lines.length - 1, FREE_TEXT.size, setFont)
       currentY += FREE_TEXT.lineHeight
     })
     currentY += block.bullet ? 0.8 : 1.8
   })
   return currentY + 1.5
+}
+
+// Vista previa de la sección 2 (formulario de boletines): solo el boletín, sin
+// encabezado ni pie. Devuelve el documento, la última página y dónde termina.
+let previewAssetsPromise = null
+export async function buildHydrometeorologyPreviewPdf(hydrometeorology, assetBaseUrl = null) {
+  previewAssetsPromise ||= loadPdfAssets(assetBaseUrl).catch((error) => { previewAssetsPromise = null; throw error })
+  const assets = await previewAssetsPromise
+  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true })
+  registerFonts(doc, assets)
+  const endY = renderHydrometeorology(doc, PAGE.top, hydrometeorology)
+  return { doc, endY, pages: doc.getNumberOfPages(), page: { ...PAGE } }
 }
 
 // Boletín del INAMHI ingresado a mano: diagramación "boletín para SITREP 2026-2027".

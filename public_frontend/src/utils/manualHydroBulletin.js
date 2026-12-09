@@ -136,7 +136,7 @@ export function manualHeaderLines(manual) {
 // (width: porcentaje del ancho del texto que ocupa la imagen).
 // ---------------------------------------------------------------------------
 
-export const EMPTY_FREE_BULLETIN = { version: 2, title: '', blocks: [] }
+export const EMPTY_FREE_BULLETIN = { version: 2, title: '', blocks: [], infoBlocks: [] }
 const ALIGNS = new Set(['left', 'center', 'right', 'justify'])
 
 export function isFreeBulletin(value) {
@@ -169,6 +169,8 @@ export function normalizeFreeBulletin(value) {
     version: 2,
     title: String(source.title ?? ''),
     blocks: (Array.isArray(source.blocks) ? source.blocks : []).map(normalizeBlock).filter(Boolean),
+    // Contenido propio de la infografía (recuadro fijo). Vacío: se usa el del SITREP.
+    infoBlocks: (Array.isArray(source.infoBlocks) ? source.infoBlocks : []).map(normalizeBlock).filter(Boolean),
   }
 }
 
@@ -201,13 +203,19 @@ export function blockText(block) {
   return block.type === 'p' ? block.runs.map((run) => run.text).join('').replace(/\s+/g, ' ').trim() : ''
 }
 
-function buildFreeHydrometeorology(value, source = {}) {
-  const bulletin = normalizeFreeBulletin(value)
-  // Quita los párrafos vacíos del inicio y del final.
-  const blocks = [...bulletin.blocks]
+// Quita los párrafos vacíos del inicio y del final.
+export function trimBlocks(source) {
+  const blocks = [...source]
   const isEmpty = (block) => block.type === 'p' && !blockText(block)
   while (blocks.length && isEmpty(blocks[0])) blocks.shift()
   while (blocks.length && isEmpty(blocks[blocks.length - 1])) blocks.pop()
+  return blocks
+}
+
+function buildFreeHydrometeorology(value, source = {}) {
+  const bulletin = normalizeFreeBulletin(value)
+  const blocks = trimBlocks(bulletin.blocks)
+  const infoBlocks = trimBlocks(bulletin.infoBlocks)
   const images = blocks.filter((block) => block.type === 'images').flatMap((block) => block.images)
   const text = blocks.map((block) => {
     const value = blockText(block)
@@ -221,7 +229,8 @@ function buildFreeHydrometeorology(value, source = {}) {
     label: title || 'Boletín del INAMHI',
     title,
     blocks,
-    // Para la infografía (espacio fijo): todo el texto y la primera imagen.
+    infoBlocks,
+    // Respaldo en texto (espacio fijo): todo el texto y la primera imagen.
     text,
     mapImage: images[0]?.src || null,
     mapAspectRatio: images[0]?.aspectRatio || 1,
