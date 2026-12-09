@@ -14,7 +14,7 @@ from .auth import require_admin
 
 hydro_bulletins_bp = Blueprint("hydro_bulletins", __name__, url_prefix="/api/hydro-bulletins")
 
-MAX_BULLETIN_BYTES = 12 * 1024 * 1024
+MAX_BULLETIN_BYTES = 30 * 1024 * 1024
 TEXT_FIELDS = ("title", "threat", "validity", "text", "tableTitle", "footnote", "alertColor")
 
 
@@ -32,6 +32,8 @@ def _validate(datos):
         return "El boletín no tiene un formato válido"
     if not str(datos.get("title", "")).strip():
         return "El título del boletín es obligatorio"
+    if "blocks" in datos:
+        return _validate_free(datos)
     if any(not isinstance(datos.get(field, ""), str) for field in TEXT_FIELDS):
         return "Los campos de texto del boletín no son válidos"
     map_image = datos.get("mapImage", "")
@@ -41,6 +43,33 @@ def _validate(datos):
         return "Las zonas o el cuadro de precipitación no son válidos"
     if len(json.dumps(datos)) > MAX_BULLETIN_BYTES:
         return "El boletín es demasiado grande (reduce el tamaño del mapa)"
+    return None
+
+
+# Boletín libre (editor tipo Word): bloques de texto e imágenes PNG en cualquier orden.
+def _validate_free(datos):
+    blocks = datos.get("blocks")
+    if not isinstance(blocks, list) or not blocks:
+        return "El boletín está vacío"
+    for block in blocks:
+        if not isinstance(block, dict):
+            return "El contenido del boletín no es válido"
+        if block.get("type") == "images":
+            images = block.get("images")
+            if not isinstance(images, list) or not images:
+                return "El contenido del boletín no es válido"
+            for image in images:
+                src = image.get("src") if isinstance(image, dict) else None
+                if not isinstance(src, str) or not src.startswith("data:image/png;base64,"):
+                    return "Las imágenes del boletín deben ser PNG"
+        elif block.get("type") == "p":
+            runs = block.get("runs")
+            if not isinstance(runs, list) or any(not isinstance(run, dict) or not isinstance(run.get("text", ""), str) for run in runs):
+                return "El texto del boletín no es válido"
+        else:
+            return "El contenido del boletín no es válido"
+    if len(json.dumps(datos)) > MAX_BULLETIN_BYTES:
+        return "El boletín es demasiado grande (reduce el tamaño o la cantidad de imágenes)"
     return None
 
 

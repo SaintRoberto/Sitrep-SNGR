@@ -127,9 +127,9 @@ const INDICATORS = [
   ['AfectadosPublicos', 'Bienes Públicos Afectados', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública afectada.png'],
   ['DestruidosPublicos', 'Bienes Públicos Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública destruida.png'],
   ['__patrimonio__', PATRIMONY_LABEL, 'Afectación a servicios básicos esenciales e infraestructura', PATRIMONY_ICON],
-  ['AfectadosEducativos', 'Centros Educativos Afectados', 'Infraestructura sectorial', 'establecimiento educativo afectado.png'],
+  ['AfectadosEducativos', 'Centros Educativos Afectados a la Infraestructura', 'Infraestructura sectorial', 'establecimiento educativo afectado.png'],
   ['DestruidosEducativos', 'Centros Educativos Destruidos', 'Infraestructura sectorial', 'establecimiento educativo destruido.png'],
-  ['FuncionalEducativos', 'Centros Educativos Funcionales', 'Infraestructura sectorial', 'educacion_mtt5.png'],
+  ['FuncionalEducativos', 'Centros Educativos Afectados Funcionalmente', 'Infraestructura sectorial', 'educacion_mtt5.png'],
   ['AfectadosSalud', 'Centros Salud Afectados', 'Infraestructura sectorial', 'establecimiento de salud afectados.png'],
   ['DestruidosSalud', 'Centros Salud Destruidos', 'Infraestructura sectorial', 'establecimiento de salud destruidos.png'],
   ['AfectadosHectareas', 'Hectáreas Afectadas', 'Afectaciones a medios de vida', 'hectareas cob vegetal afectadas2.png', true],
@@ -646,6 +646,7 @@ function hydrometeorologySegments(text) {
 }
 
 function renderHydrometeorology(doc, currentY, data) {
+  if (data?.format === 'manual' && Array.isArray(data.blocks)) return renderFreeHydrometeorology(doc, currentY, data.blocks)
   if (!data?.text && !data?.detailImage) return currentY
   if (data.type === 'forecast') return renderHydrometeorologyForecast(doc, currentY, data)
   if (data.format === 'manual' && data.manual) return renderManualHydrometeorology(doc, currentY, data)
@@ -719,6 +720,123 @@ function justifiedText(doc, text, x, y, width, lineHeight) {
     y += lineHeight
   })
   return y
+}
+
+// Boletín del INAMHI libre (editor tipo Word): párrafos e imágenes en el orden ingresado.
+const FREE_TEXT = { size: 7.6, lineHeight: 3.35, bulletIndent: 5, imageGap: 2 }
+
+function freeRunStyle(run) {
+  return run.bold ? 'bold' : run.italic ? 'italic' : 'normal'
+}
+
+// Reparte las palabras de un párrafo (con su estilo) en líneas del ancho dado.
+function layoutFreeRuns(doc, runs, width) {
+  const lines = [[]]
+  let lineWidth = 0
+  // El espacio entre palabras puede quedar al final de un tramo (ej. "con " + negrita).
+  let spaceBefore = false
+  runs.forEach((run) => {
+    const style = freeRunStyle(run)
+    font(doc, style, FREE_TEXT.size)
+    const spaceWidth = doc.getTextWidth(' ')
+    run.text.split(/(\s+)/).forEach((piece) => {
+      if (!piece) return
+      if (/^\s+$/.test(piece)) { spaceBefore = true; return }
+      const wordWidth = doc.getTextWidth(piece)
+      let line = lines[lines.length - 1]
+      const gap = line.length && spaceBefore ? spaceWidth : 0
+      if (line.length && lineWidth + gap + wordWidth > width) {
+        line = []
+        lines.push(line)
+        lineWidth = 0
+      }
+      const space = line.length && spaceBefore ? spaceWidth : 0
+      line.push({ text: piece, style, width: wordWidth, space })
+      lineWidth += space + wordWidth
+      spaceBefore = false
+    })
+  })
+  return lines.filter((line) => line.length)
+}
+
+function drawFreeLine(doc, line, left, y, width, align, isLast) {
+  const natural = line.reduce((total, word) => total + word.space + word.width, 0)
+  const gaps = line.filter((word) => word.space).length
+  const justify = align === 'justify' && !isLast && gaps > 0
+  const extra = justify ? (width - natural) / gaps : 0
+  let x = align === 'center' ? left + (width - natural) / 2 : align === 'right' ? left + width - natural : left
+  line.forEach((word) => {
+    x += word.space ? word.space + extra : 0
+    font(doc, word.style, FREE_TEXT.size, C.black)
+    doc.text(word.text, x, y)
+    x += word.width
+  })
+}
+
+// Tamaños (mm) de una fila de imágenes: el ancho elegido en el editor, sin pasar
+// del ancho de la página ni de una página de alto.
+function freeImageSizes(block) {
+  const maxHeight = PAGE.bottom - PAGE.top - 12
+  let sizes = block.images.map((image) => {
+    const width = PAGE.contentWidth * image.width / 100
+    return { image, width, height: width / (image.aspectRatio || 1) }
+  })
+  const total = sizes.reduce((sum, item) => sum + item.width, 0) + FREE_TEXT.imageGap * (sizes.length - 1)
+  const tallest = Math.max(...sizes.map((item) => item.height))
+  const scale = Math.min(1, (PAGE.contentWidth - FREE_TEXT.imageGap * (sizes.length - 1)) / (total - FREE_TEXT.imageGap * (sizes.length - 1)), maxHeight / tallest)
+  if (scale < 1) sizes = sizes.map((item) => ({ ...item, width: item.width * scale, height: item.height * scale }))
+  return sizes
+}
+
+function renderFreeImages(doc, currentY, block) {
+  const sizes = freeImageSizes(block)
+  const rowWidth = sizes.reduce((sum, item) => sum + item.width, 0) + FREE_TEXT.imageGap * (sizes.length - 1)
+  const rowHeight = Math.max(...sizes.map((item) => item.height))
+  let top = currentY - 2.4
+  if (top + rowHeight > PAGE.bottom) {
+    doc.addPage('a4', 'portrait')
+    top = PAGE.top - 2.4
+  }
+  let x = block.align === 'center' || block.align === 'justify' ? PAGE.left + (PAGE.contentWidth - rowWidth) / 2
+    : block.align === 'right' ? PAGE.left + PAGE.contentWidth - rowWidth : PAGE.left
+  sizes.forEach((item) => {
+    doc.addImage(item.image.src, 'PNG', x, top, item.width, item.height)
+    x += item.width + FREE_TEXT.imageGap
+  })
+  return top + rowHeight + FREE_TEXT.lineHeight + 1.5
+}
+
+function renderFreeHydrometeorology(doc, currentY, blocks) {
+  if (!blocks.length) return currentY
+  // El título de la sección no queda solo al final de una página.
+  const first = blocks[0]
+  const firstHeight = first.type === 'images' ? Math.max(...freeImageSizes(first).map((item) => item.height)) : FREE_TEXT.lineHeight * 3
+  currentY = ensurePageSpace(doc, currentY, Math.min(firstHeight, 120) + 13)
+  currentY = renderSectionTitle(doc, currentY + 2, '2', 'Situación Hidrometeorológica actual')
+  blocks.forEach((block) => {
+    if (block.type === 'images') {
+      currentY = renderFreeImages(doc, currentY, block)
+      return
+    }
+    if (!block.runs.length) {
+      currentY += FREE_TEXT.lineHeight
+      return
+    }
+    const indent = block.bullet ? FREE_TEXT.bulletIndent : 0
+    const width = PAGE.contentWidth - indent
+    const lines = layoutFreeRuns(doc, block.runs, width)
+    lines.forEach((line, index) => {
+      currentY = ensurePageSpace(doc, currentY, FREE_TEXT.lineHeight)
+      if (index === 0 && block.bullet) {
+        font(doc, 'bold', FREE_TEXT.size, C.black)
+        doc.text('•', PAGE.left + 1.6, currentY)
+      }
+      drawFreeLine(doc, line, PAGE.left + indent, currentY, width, block.align, index === lines.length - 1)
+      currentY += FREE_TEXT.lineHeight
+    })
+    currentY += block.bullet ? 0.8 : 1.8
+  })
+  return currentY + 1.5
 }
 
 // Boletín del INAMHI ingresado a mano: diagramación "boletín para SITREP 2026-2027".
@@ -1375,6 +1493,9 @@ function renderGenericTable(doc, currentY, items, options = {}) {
       : column)
     .map((column) => options.shortHeaders ? { ...column, label: shortHeaderLabel(column.label) } : column)
   if (!columns.length) return currentY
+  // tableWidth opcional (mm): tabla más angosta y centrada en la página.
+  const tableWidth = Math.min(options.tableWidth || PAGE.contentWidth, PAGE.contentWidth)
+  const sideMargin = PAGE.left + (PAGE.contentWidth - tableWidth) / 2
   currentY = ensurePageSpace(doc, currentY, 30)
   const body = items.map((row) => columns.map((column) => tableValue(column, row?.[column.key])))
   const totalKeys = new Set(options.totalKeys || [])
@@ -1390,14 +1511,14 @@ function renderGenericTable(doc, currentY, items, options = {}) {
   const isVerticalHeader = (column, index) => options.vertical !== false
     && index !== textIndex
     && !isHorizontalEntityHeader(column)
-  const textWidth = provinceIndex >= 0 ? 24 : Math.min(44, PAGE.contentWidth * 0.34)
-  const otherWidth = (PAGE.contentWidth - textWidth) / Math.max(columns.length - 1, 1)
+  const textWidth = provinceIndex >= 0 ? 24 : Math.min(44, tableWidth * 0.34)
+  const otherWidth = (tableWidth - textWidth) / Math.max(columns.length - 1, 1)
   const configuredWeights = options.columnWidthWeights
   const weightTotal = configuredWeights
     ? columns.reduce((total, column) => total + (configuredWeights[column.key] || 1), 0)
     : 0
   const columnWidths = columns.map((column, index) => configuredWeights
-    ? PAGE.contentWidth * (configuredWeights[column.key] || 1) / weightTotal
+    ? tableWidth * (configuredWeights[column.key] || 1) / weightTotal
     : index === textIndex ? textWidth : otherWidth)
   const columnStyles = {}
   columns.forEach((column, index) => {
@@ -1409,8 +1530,8 @@ function renderGenericTable(doc, currentY, items, options = {}) {
       : { cellWidth: columnWidths[index], ...(['number', 'decimal'].includes(column.type) ? { cellPadding: 0.1, overflow: 'hidden' } : {}) }
   })
   autoTable(doc, {
-    startY: currentY, head: [columns.map((column) => column.label)], body, theme: 'grid', tableWidth: PAGE.contentWidth,
-    margin: { left: PAGE.left, right: PAGE.right, top: PAGE.top, bottom: PAGE.height - PAGE.bottom },
+    startY: currentY, head: [columns.map((column) => column.label)], body, theme: 'grid', tableWidth,
+    margin: { left: sideMargin, right: PAGE.width - sideMargin - tableWidth, top: PAGE.top, bottom: PAGE.height - PAGE.bottom },
     styles: { font: 'BarlowCondensed', fontSize: options.fontSize || 6.2, cellPadding: 0.55, halign: 'center', valign: 'middle', lineWidth: 0.1, lineColor: C.line },
     headStyles: { fillColor: C.navy, textColor: C.white, minCellHeight: options.vertical === false ? 7 : 25 },
     alternateRowStyles: { fillColor: C.alternate }, columnStyles, showHead: 'everyPage', rowPageBreak: 'avoid',
@@ -1581,6 +1702,8 @@ function renderBonosTable(doc, currentY, bonos, detail, metadata) {
   ], { fontSize: 8.4, lineHeight: 4, estimatedHeight: 40 })
   currentY = renderGenericTable(doc, currentY, bonos.rows, {
     columns: bonos.columns,
+    // Ancho según las columnas (no toda la página) y centrada.
+    tableWidth: 40 + 26 * (bonos.columns.length - 1),
     vertical: false,
     total: true,
     fontSize: 5.6,

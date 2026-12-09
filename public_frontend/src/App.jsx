@@ -191,9 +191,9 @@ const SECTION4_INDICATOR_COLS = [
   ['AfectadosPublicos', 'Bienes Publicos Afectados'],
   ['DestruidosPublicos', 'Bienes Publicos Destruidos'],
   ['__patrimonio__', 'Patrimonio'],
-  ['AfectadosEducativos', 'Centros Educativos Afectados'],
+  ['AfectadosEducativos', 'Centros Educativos Afectados a la Infraestructura'],
   ['DestruidosEducativos', 'Centros Educativos Destruidos'],
-  ['FuncionalEducativos', 'Centros Educativos Funcionales'],
+  ['FuncionalEducativos', 'Centros Educativos Afectados Funcionalmente'],
   ['AfectadosSalud', 'Centros Salud Afectados'],
   ['DestruidosSalud', 'Centros Salud Destruidos'],
   ['AfectadosHectareas', 'Hectareas Afectadas'],
@@ -1368,7 +1368,7 @@ function canGenerateReport24h(user) {
 }
 
 // Carga del boletín PDF del INAMHI en la Consulta de Eventos (oculta por ahora).
-const SHOW_HYDRO_PDF_UPLOAD = false
+const SHOW_HYDRO_PDF_UPLOAD = true
 
 // Tipo de usuario: el nacional (y el administrador) genera el SITREP nacional y
 // el provincial; el usuario provincial solo genera el provincial.
@@ -3479,7 +3479,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
                 {hydrometeorology && (
                   <>
                     <div className="block-title pt-4">2. Situación Hidrometeorológica actual</div>
-                    {hydrometeorology.format === 'manual' && hydrometeorology.manual ? (
+                    {hydrometeorology.format === 'manual' && (hydrometeorology.manual || hydrometeorology.blocks) ? (
                       <ManualBulletinPreview data={hydrometeorology} />
                     ) : hydrometeorology.type === 'warning' ? (
                       <div className="hydrometeorology-layout warning-layout">

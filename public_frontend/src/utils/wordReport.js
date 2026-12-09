@@ -142,9 +142,9 @@ const INDICATORS = [
   ['AfectadosPublicos', 'Bienes Públicos Afectados', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública afectada.png'],
   ['DestruidosPublicos', 'Bienes Públicos Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública destruida.png'],
   ['__patrimonio__', PATRIMONY_LABEL, 'Afectación a servicios básicos esenciales e infraestructura', PATRIMONY_ICON],
-  ['AfectadosEducativos', 'Centros Educativos Afectados', 'Infraestructura sectorial', 'establecimiento educativo afectado.png'],
+  ['AfectadosEducativos', 'Centros Educativos Afectados a la Infraestructura', 'Infraestructura sectorial', 'establecimiento educativo afectado.png'],
   ['DestruidosEducativos', 'Centros Educativos Destruidos', 'Infraestructura sectorial', 'establecimiento educativo destruido.png'],
-  ['FuncionalEducativos', 'Centros Educativos Funcionales', 'Infraestructura sectorial', 'educacion_mtt5.png'],
+  ['FuncionalEducativos', 'Centros Educativos Afectados Funcionalmente', 'Infraestructura sectorial', 'educacion_mtt5.png'],
   ['AfectadosSalud', 'Centros Salud Afectados', 'Infraestructura sectorial', 'establecimiento de salud afectados.png'],
   ['DestruidosSalud', 'Centros Salud Destruidos', 'Infraestructura sectorial', 'establecimiento de salud destruidos.png'],
   ['AfectadosHectareas', 'Hectáreas Afectadas', 'Afectaciones a medios de vida', 'hectareas cob vegetal afectadas2.png', true],
@@ -1248,6 +1248,46 @@ function importantPointsLead(level) {
   })
 }
 
+// Boletín del INAMHI libre (editor tipo Word): párrafos e imágenes en el orden ingresado.
+const FREE_ALIGNMENT = { left: AlignmentType.LEFT, center: AlignmentType.CENTER, right: AlignmentType.RIGHT, justify: AlignmentType.JUSTIFIED }
+
+function freeHydrometeorologyContent(blocks) {
+  if (!blocks.length) return []
+  const size = 17
+  const contentWidthPx = CONTENT_WIDTH_DXA / 15
+  const maxHeightPx = 860
+  const gapPx = 6
+  const children = blocks.map((block) => {
+    const alignment = FREE_ALIGNMENT[block.align] || AlignmentType.LEFT
+    if (block.type === 'images') {
+      let sizes = block.images.map((image) => {
+        const width = contentWidthPx * image.width / 100
+        return { image, width, height: width / (image.aspectRatio || 1) }
+      })
+      const gaps = gapPx * (sizes.length - 1)
+      const total = sizes.reduce((sum, item) => sum + item.width, 0)
+      const scale = Math.min(1, (contentWidthPx - gaps) / total, maxHeightPx / Math.max(...sizes.map((item) => item.height)))
+      sizes = sizes.map((item) => ({ ...item, width: Math.max(1, Math.round(item.width * scale)), height: Math.max(1, Math.round(item.height * scale)) }))
+      return new Paragraph({
+        children: sizes.flatMap((item, index) => [
+          ...(index ? [textRun(' ', false, { size })] : []),
+          new ImageRun({ type: 'png', data: item.image.src, transformation: { width: item.width, height: item.height } }),
+        ]),
+        alignment: alignment === AlignmentType.JUSTIFIED ? AlignmentType.CENTER : alignment,
+        spacing: { before: 40, after: 80 },
+      })
+    }
+    if (!block.runs.length) return new Paragraph({ children: [textRun('', false, { size })], spacing: { before: 0, after: 0, line: 240 } })
+    return new Paragraph({
+      children: block.runs.map((run) => textRun(run.text, run.bold, { size, italics: run.italic })),
+      alignment,
+      spacing: { before: 0, after: block.bullet ? 40 : 90, line: 240 },
+      bullet: block.bullet ? { level: 0 } : undefined,
+    })
+  })
+  return [sectionTitle('2', 'Situación Hidrometeorológica actual'), ...children]
+}
+
 // Boletín del INAMHI ingresado a mano: diagramación "boletín para SITREP 2026-2027".
 function manualHydrometeorologyContent(data) {
   const manual = data.manual
@@ -1297,6 +1337,7 @@ function manualHydrometeorologyContent(data) {
 }
 
 function hydrometeorologyContent(data) {
+  if (data?.format === 'manual' && Array.isArray(data.blocks)) return freeHydrometeorologyContent(data.blocks)
   if (!data?.text && !data?.detailImage) return []
   if (data.format === 'manual' && data.manual) return manualHydrometeorologyContent(data)
   const title = sectionTitle('2', 'Situación Hidrometeorológica actual')
@@ -1895,7 +1936,14 @@ export async function buildEventosLluviasWord({
     // Tabla de bonos del MTDH con su "Detalle Bonos" debajo.
     if (bonos.visible) {
       children.push(paragraphFromSegments([['El MTDH registra ', false], [fmt(bonos.total), true], [` ${bonos.bonosText}, conforme al siguiente detalle:`, false]]))
-      addGenericTable(children, bonos.rows, [], true, { columns: bonos.columns.map((column) => (column.type === 'number' ? { ...column, integer: true } : column)) })
+      // Ancho según las columnas (no toda la página) y centrada.
+      const bonosWidths = bonos.columns.map((column, index) => (index === 0 ? 2270 : 1475))
+      addGenericTable(children, bonos.rows, [], true, {
+        columns: bonos.columns.map((column) => (column.type === 'number' ? { ...column, integer: true } : column)),
+        widths: bonosWidths,
+        tableWidth: bonosWidths.reduce((total, width) => total + width, 0),
+        alignment: AlignmentType.CENTER,
+      })
       children.push(sourceLine(metadata))
       if (bonosDetail(bonosDetalle)) children.push(paragraphFromSegments([{ text: bonosDetail(bonosDetalle), bold: false, size: 16 }], { alignment: AlignmentType.LEFT, after: 160 }))
     }

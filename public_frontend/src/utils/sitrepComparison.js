@@ -133,8 +133,14 @@ const STEM_LENGTH = 6
 
 export const HIGH_INCREASE_THRESHOLD = 300
 
+// Errores de escritura conocidos en los nombres de columna del SP: el servicio
+// trae "KCA (15 día4 personas)" y el SITREP dice "KCA (15 días, 4 personas)".
+const HEADER_TYPOS = [
+  [/\bdia(\d)/g, 'dias $1'],
+]
+
 function headerWords(value) {
-  return normalizeText(value)
+  return HEADER_TYPOS.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), normalizeText(value))
     .split(/[^a-z0-9]+/)
     .filter((word) => word && !HEADER_STOPWORDS.has(word))
 }
