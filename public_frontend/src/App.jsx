@@ -190,7 +190,7 @@ const SECTION4_INDICATOR_COLS = [
   ['DestruidosPrivados', 'Bienes Privados Destruidos'],
   ['AfectadosPublicos', 'Bienes Publicos Afectados'],
   ['DestruidosPublicos', 'Bienes Publicos Destruidos'],
-  ['__patrimonio__', 'Patrimonio'],
+  ['__Bienes Patrimoniales__', 'Bienes Patrimoniales'],
   ['AfectadosEducativos', 'Centros Educativos Afectados a la Infraestructura'],
   ['DestruidosEducativos', 'Centros Educativos Destruidos'],
   ['FuncionalEducativos', 'Centros Educativos Afectados Funcionalmente'],
@@ -236,7 +236,7 @@ const INDICATOR_ICON_FILES = {
   QuemadasHectareas: 'hectareas cob vegetal afectadas2 2.png',
   AfectadosAnimales: 'animales afectados.png',
   MuertosAnimales: 'animales muertos.png',
-  __patrimonio__: 'Infraestructura pública afectada.png',
+  '__Bienes Patrimoniales__': 'Infraestructura pública afectada.png',
 }
 
 function getIndicatorIcon(key) {
@@ -469,6 +469,9 @@ function selectedProvinceId(selectedProvinces) {
   const selectedKey = normalizeProvinceName(selectedProvinces?.[0])
   return ECUADOR_PROVINCES.find((province) => normalizeProvinceName(province.name) === selectedKey)?.id || ''
 }
+
+// Inicio de la emergencia (evento El Niño): desde aquí se cuentan los totales acumulados.
+const EMERGENCY_START = '2026-08-29T00:00'
 
 function filterRowsForScope(rows, selectedProvinces, provincialScope) {
   const sourceRows = Array.isArray(rows) ? rows : []
@@ -748,7 +751,7 @@ function buildSection4(columns, rows, { onlyNonZero = false } = {}) {
   const cards = columns
     .filter(([key]) => key !== '__no__')
     .map(([key, label]) => {
-      if (key === '__patrimonio__') return { key, label, value: patrimonyTotal(rows), icon: getIndicatorIcon(key) }
+      if (key === '__Bienes Patrimoniales__') return { key, label, value: patrimonyTotal(rows), icon: getIndicatorIcon(key) }
       const values = rows
         .map((row) => row?.[key])
         .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
@@ -761,7 +764,7 @@ function buildSection4(columns, rows, { onlyNonZero = false } = {}) {
       return { key, label, value: roundedTotal, icon: getIndicatorIcon(key) }
     })
     .filter(Boolean)
-    .filter((card) => !onlyNonZero || card.key === '__patrimonio__' || card.value !== 0)
+    .filter((card) => !onlyNonZero || card.key === '__Bienes Patrimoniales__' || card.value !== 0)
 
   const nonZero = cards.filter((x) => x.value > 0).sort((a, b) => b.value - a.value)
   const normalizedCards = cards.length ? cards : [{ key: 'sin_datos', label: 'Sin datos', value: 0 }]
@@ -1368,7 +1371,7 @@ function canGenerateReport24h(user) {
 }
 
 // Carga del boletín PDF del INAMHI en la Consulta de Eventos (oculta por ahora).
-const SHOW_HYDRO_PDF_UPLOAD = true
+const SHOW_HYDRO_PDF_UPLOAD = false
 
 // Tipo de usuario: el nacional (y el administrador) genera el SITREP nacional y
 // el provincial; el usuario provincial solo genera el provincial.
@@ -1412,7 +1415,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
   const [analystName, setAnalystName] = useState('')
   const [analystEmail, setAnalystEmail] = useState('')
   // Inicio del evento El Niño: fecha de inicio por defecto de los SITREP.
-  const [desde, setDesde] = useState('2026-08-29T00:00')
+  const [desde, setDesde] = useState(EMERGENCY_START)
   const [hasta, setHasta] = useState(() => toDateTimeInputValue(new Date()))
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -1673,6 +1676,13 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
     setComparisonFileName(file?.name || '')
     setComparisonPdfError('')
     if (!file) return
+    // Solo Word: la carga de PDF en el comparador está deshabilitada.
+    if (!/\.docx$/i.test(file.name)) {
+      setComparisonFileName('')
+      setComparisonPdfError('Carga el SITREP anterior en Word (.docx).')
+      input.value = ''
+      return
+    }
     setComparisonPdfLoading(true)
     try {
       const result = await extractSitrepFile(file)
@@ -2839,7 +2849,17 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         reportScope: isProvincialSitrep ? 'provincial' : 'national',
         provinceName: isProvincialSitrep ? selectedProvinceName : '',
       }
-      if (isReport24h) await exportReport24InfographicPdf(reportOptions)
+      if (isReport24h) {
+        // Cifras generales: acumulado desde el inicio de la emergencia hasta la fecha
+        // "Hasta", igual que el SITREP nacional (o provincial si hay provincias elegidas).
+        const responseFigures = await fetch(buildApiUrl(ENDPOINTS.lluvias, EMERGENCY_START))
+        const dataFigures = await responseFigures.json()
+        if (!responseFigures.ok) throw new Error(dataFigures?.error || 'Error consultando las cifras generales de la emergencia')
+        await exportReport24InfographicPdf({
+          ...reportOptions,
+          generalFigureItems: filterRowsForScope(dataFigures?.items, selectedProvinces, isProvincialSitrep),
+        })
+      }
       else if (isProvincialSitrep && format === 'word') await exportProvincialInfographicWord(reportOptions)
       else if (isProvincialSitrep) await exportProvincialInfographicPdf(reportOptions)
       else if (format === 'word') await exportInfographicWord(reportOptions)
@@ -3237,8 +3257,8 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
 
           {isComparison && (
             <label className="comparison-upload">
-              SITREP anterior (PDF o Word .docx)
-              <input type="file" accept=".pdf,application/pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={onComparisonPdfFile} disabled={comparisonPdfLoading} />
+              SITREP anterior (Word .docx)
+              <input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={onComparisonPdfFile} disabled={comparisonPdfLoading} />
               <span className="file-status" aria-live="polite">
                 {comparisonPdfLoading
                   ? 'Leyendo tablas del archivo...'

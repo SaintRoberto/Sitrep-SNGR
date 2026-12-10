@@ -63,8 +63,8 @@ def _validate_free(datos):
                 return "El contenido del boletín no es válido"
             for image in images:
                 src = image.get("src") if isinstance(image, dict) else None
-                if not isinstance(src, str) or not src.startswith("data:image/png;base64,"):
-                    return "Las imágenes del boletín deben ser PNG"
+                if not isinstance(src, str) or not src.startswith(("data:image/png;base64,", "data:image/jpeg;base64,")):
+                    return "Las imágenes del boletín deben ser PNG o JPEG"
         elif block.get("type") == "p":
             runs = block.get("runs")
             if not isinstance(runs, list) or any(not isinstance(run, dict) or not isinstance(run.get("text", ""), str) for run in runs):

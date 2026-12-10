@@ -74,7 +74,7 @@ export function drawFreeImages(doc, sizes, left, top, width, align, gap) {
   let x = align === 'center' || align === 'justify' ? left + (width - rowWidth) / 2
     : align === 'right' ? left + width - rowWidth : left
   sizes.forEach((item) => {
-    doc.addImage(item.image.src, 'PNG', x, top, item.width, item.height)
+    doc.addImage(item.image.src, /^data:image\/jpe?g/i.test(item.image.src) ? 'JPEG' : 'PNG', x, top, item.width, item.height)
     x += item.width + gap
   })
   return Math.max(...sizes.map((item) => item.height))

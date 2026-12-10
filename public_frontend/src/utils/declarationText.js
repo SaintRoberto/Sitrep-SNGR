@@ -24,7 +24,9 @@ export function declarationDate(row) {
   if (local) return `${local[1].padStart(2, '0')}/${local[2].padStart(2, '0')}/${local[3]}`
   const parsed = new Date(raw)
   if (Number.isNaN(parsed.getTime())) return ''
-  return `${String(parsed.getDate()).padStart(2, '0')}/${String(parsed.getMonth() + 1).padStart(2, '0')}/${parsed.getFullYear()}`
+  // En UTC, igual que el SITREP: el servicio manda "... 00:00:00 GMT" y en hora de
+  // Ecuador (UTC-5) eso caería en el día anterior.
+  return `${String(parsed.getUTCDate()).padStart(2, '0')}/${String(parsed.getUTCMonth() + 1).padStart(2, '0')}/${parsed.getUTCFullYear()}`
 }
 
 function spanishList(values) {

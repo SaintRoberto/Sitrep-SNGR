@@ -10,7 +10,7 @@ import { reconcileRoadKilometers } from './roadCategorySummary.js'
 import { buildProvinceImpactMap, ECUADOR_PROVINCES, impactColor, impactLegend, provinceChartLabel, provinceImpactValue, provincePathData, shortProvinceLabel } from './impactMap.js'
 import { buildCantonImpactMap, cantonImpactValue, cantonLabelPoint, cantonMapBounds, cantonPathData, cantonProjection, provinceCantons } from './cantonImpactMap.js'
 import { sitrepFileName } from './sitrepFileName.js'
-import { manualHeaderLines } from './manualHydroBulletin.js'
+import { bulletinImageFormat, manualHeaderLines } from './manualHydroBulletin.js'
 import { estimateFreeBlocksScale, freeImageSizes } from './freeBulletinLayout.js'
 
 const C = { navy: '1F3C69', dark: '092A5B', blue: '3167B0', pale: 'DDE6F4', orange: 'F17121', red: 'EC1822', gray: '6C7582', white: 'FFFFFF', black: '141920', line: 'CDD6E2' }
@@ -247,7 +247,7 @@ function freeHydro(blocks, width) {
       const sizes = freeImageSizes(block, box.width, 1.6 * scales.text, box.height, scales.image)
       return p(sizes.flatMap((item, index) => [
         ...(index ? [run(' ', { size })] : []),
-        new ImageRun({ data: item.image.src, type: 'png', transformation: { width: Math.max(1, Math.round(item.width * MM_TO_PX)), height: Math.max(1, Math.round(item.height * MM_TO_PX)) } }),
+        new ImageRun({ data: item.image.src, type: bulletinImageFormat(item.image.src), transformation: { width: Math.max(1, Math.round(item.width * MM_TO_PX)), height: Math.max(1, Math.round(item.height * MM_TO_PX)) } }),
       ]), { align: align === AlignmentType.JUSTIFIED ? AlignmentType.CENTER : align, after: 20 })
     }
     if (!block.runs.length) return p([run('', { size })], { after: 0 })

@@ -103,6 +103,17 @@ const EVENT_ICON_FILES = {
   headerStorm: 'storm-header.png',
 }
 
+// Cifras generales de la emergencia (mismos indicadores que la infografía del SITREP).
+const GENERAL_FIGURES = [
+  ['AfectadosPersonas', 'Personas\nafectadas', '04 personas afectadas.png', 'people'],
+  ['DamnificadosPersonas', 'Personas\ndamnificadas', '06 personas damnificadas.png', 'people'],
+  ['Fallecidos', 'Personas\nfallecidas', '01 persona fallecida.png', 'deceased'],
+  ['AfectadosViviendas', 'Viviendas\nafectadas', 'vivienda afectada.png', 'homes'],
+  ['DestruidosViviendas', 'Viviendas\ndestruidas', 'vivienda destruida.png', 'homes'],
+]
+// Alto que ocupa el bloque de cifras generales: todo lo de abajo baja esta cantidad.
+const FIGURES_OFFSET = 28
+
 const TERRITORY_ICON_FILES = {
   iconProvince: 'icono_provincia.png',
   iconCanton: 'icono_canton.png',
@@ -228,7 +239,9 @@ async function loadAssets(baseUrl) {
   const iconValues = await Promise.all(iconEntries.map(([, file]) => asDataUrl(eventIconUrl(file, baseUrl))))
   const territoryEntries = Object.entries(TERRITORY_ICON_FILES)
   const territoryValues = await Promise.all(territoryEntries.map(([, file]) => asDataUrl(territoryIconUrl(file, baseUrl))))
+  const figureIcons = await Promise.all(GENERAL_FIGURES.map(([, , file]) => asDataUrl(territoryIconUrl(file, baseUrl))))
   return {
+    figureIcons: Object.fromEntries(GENERAL_FIGURES.map(([, , file], index) => [file, figureIcons[index]])),
     ...Object.fromEntries(entries.map(([key], index) => [key, values[index]])),
     ...Object.fromEntries(iconEntries.map(([key], index) => [key, iconValues[index]])),
     ...Object.fromEntries(territoryEntries.map(([key], index) => [key, territoryValues[index]])),
@@ -388,11 +401,50 @@ function renderMetricCard(doc, assets, { x, y, width, height, value, label, deta
   }
 }
 
+// Mezcla de la infografía (tarjeta con sombra, ícono a la izquierda y número grande)
+// con los colores del reporte por horas.
+function renderGeneralFigures(doc, assets, options, meta) {
+  const x = 6
+  const y = 38
+  const width = 198
+  sectionBand(doc, x, y, width, 'Cifras generales de la emergencia:', 'summary')
+  const day = meta.end.toLocaleDateString('es-EC', { day: 'numeric', month: 'long', year: 'numeric' })
+  const time = `${String(meta.end.getHours()).padStart(2, '0')}:${String(meta.end.getMinutes()).padStart(2, '0')}`
+  font(doc, 'bold', 7.5, COLORS.navy)
+  doc.text(`Corte al  ${day} a las ${time}`, x + 1, y + 11.3)
+  const styles = {
+    people: { fill: COLORS.cardBlue, color: COLORS.navy },
+    deceased: { fill: COLORS.lightOrange, color: COLORS.orange },
+    homes: { fill: COLORS.cardPurple, color: COLORS.blue },
+  }
+  const gap = 2.5
+  const cardWidth = (width - gap * (GENERAL_FIGURES.length - 1)) / GENERAL_FIGURES.length
+  const cardY = y + 13.5
+  const cardHeight = 15
+  // Acumulado de la emergencia (consultado aparte); si no llega, el período del reporte.
+  const figureItems = options.generalFigureItems || options.items
+  GENERAL_FIGURES.forEach(([key, label, icon, group, decimal], index) => {
+    const { fill, color } = styles[group]
+    const cardX = x + index * (cardWidth + gap)
+    doc.setFillColor(198, 207, 219)
+    doc.roundedRect(cardX + 0.8, cardY + 1, cardWidth, cardHeight, 2.2, 2.2, 'F')
+    doc.setFillColor(...fill)
+    doc.roundedRect(cardX, cardY, cardWidth, cardHeight, 2.2, 2.2, 'F')
+    doc.setFillColor(...COLORS.white)
+    doc.circle(cardX + 7.5, cardY + cardHeight / 2, 5.6, 'F')
+    doc.addImage(assets.figureIcons[icon], 'PNG', cardX + 3.9, cardY + cardHeight / 2 - 3.6, 7.2, 7.2)
+    font(doc, 'black', 16, color)
+    doc.text(fmt(sum(figureItems, key), Boolean(decimal)), cardX + 15, cardY + 7.6)
+    font(doc, 'bold', 5.8, color)
+    doc.text(label.toUpperCase().split('\n'), cardX + 15, cardY + 10.6, { lineHeightFactor: 0.95 })
+  })
+}
+
 function renderImportantPoints(doc, options, summary) {
   const x = 6
-  const y = 44
+  const y = 44 + FIGURES_OFFSET
   const width = 90
-  sectionBand(doc, x, y, width, 'Puntos importantes', 'important')
+  sectionBand(doc, x, y, width, 'Puntos importantes de reporte por Horas', 'important')
   doc.setFillColor(235, 243, 251)
   doc.roundedRect(x, y + 7.5, width, 30.5, 2, 2, 'F')
   const { provinces, cantons, parishes } = affectedTerritoryTotals(options)
@@ -416,7 +468,7 @@ function renderImportantPoints(doc, options, summary) {
 }
 
 function renderMetricCards(doc, assets, options) {
-  const y = 44
+  const y = 44 + FIGURES_OFFSET
   const gap = 2
   const x = 98
   const width = (106 - gap * 2) / 3
@@ -474,7 +526,7 @@ function table(doc, {
 
 function renderSummaryTable(doc, options, summary, meta) {
   const x = 6
-  const y = 85
+  const y = 85 + FIGURES_OFFSET
   const width = 112
   sectionBand(doc, x, y, width, 'Eventos adversos y afectaciones - resumen', 'summary')
   font(doc, 'normal', 6.8, COLORS.black)
@@ -567,11 +619,11 @@ function drawProvince(doc, province, x, y, width, height, fill) {
 
 function renderMap(doc, options) {
   const x = 121
-  const y = 85
+  const y = 85 + FIGURES_OFFSET
   const width = 83
   sectionBand(doc, x, y, width, 'Mapa de provincias con eventos', 'pin')
   const mapX = 120.5
-  const mapY = 92.5
+  const mapY = 92.5 + FIGURES_OFFSET
   const mapWidth = 84
   const mapHeight = 84
   const values = eventMapValues(options.tipoLluviasItems)
@@ -600,7 +652,7 @@ function renderProvinceDetail(doc, options, startY, meta) {
   ))
   const estimatedHeight = 15 + (visibleColumns.length > 5 ? 14 : 7) + (ranked.length + 1) * 3.7 + 9
   const currentPage = doc.internal.getCurrentPageInfo().pageNumber
-  let y = currentPage === 1 ? Math.max(132, startY) : Math.max(25, startY)
+  let y = currentPage === 1 ? Math.max(132 + FIGURES_OFFSET, startY) : Math.max(25, startY)
   if (currentPage > 1 && y > 25 && y + estimatedHeight > 270) {
     doc.addPage('a4', 'portrait')
     y = 25
@@ -859,7 +911,7 @@ function renderHighImpact(doc, assets, options, startY) {
   const columnWidth = (width - gap) / 2
   const bottom = 269
   const currentPage = doc.internal.getCurrentPageInfo().pageNumber
-  let y = currentPage === 1 ? Math.max(187, startY) : Math.max(25, startY)
+  let y = currentPage === 1 ? Math.max(187 + FIGURES_OFFSET, startY) : Math.max(25, startY)
   const events = options.highImpactEvents
   const firstCardHeight = events.length
     ? eventBlockLayout(doc, events[0], columnWidth - 3).height + 2
@@ -960,6 +1012,7 @@ export async function buildReport24InfographicPdf(options = {}) {
   registerFonts(doc, assets)
   const meta = metadata(normalized)
   const summary = eventSummary(normalized)
+  renderGeneralFigures(doc, assets, normalized, meta)
   renderImportantPoints(doc, normalized, summary)
   renderMetricCards(doc, assets, normalized)
   renderMap(doc, normalized)

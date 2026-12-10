@@ -6,7 +6,8 @@
 // El mapa y el cuadro se pegan como imágenes.
 
 export const MANUAL_BULLETIN_STORAGE_KEY = 'sitrep.inamhiManualBulletin'
-const MAX_IMAGE_SIDE = 1600
+// 1200 px alcanza para el PDF/Word; con JPEG el boletín queda liviano.
+const MAX_IMAGE_SIDE = 1200
 
 export const ALERT_COLORS = {
   amarilla: { label: 'Amarilla', hex: '#F2C40F', rgb: [242, 196, 15] },
@@ -61,22 +62,63 @@ function loadImage(source) {
   })
 }
 
-// Toda imagen se guarda como PNG (el PDF y el Word la insertan como PNG) y con
-// un tamaño máximo para no inflar el documento ni la base de datos.
+// Las imágenes se guardan como JPEG (pesan 5-10 veces menos que PNG) y con un
+// tamaño máximo: el servidor de producción rechaza peticiones muy grandes.
+const IMAGE_QUALITY = 0.85
+// Presupuesto para todas las imágenes del boletín (caracteres base64, ~800 KB):
+// así la petición queda por debajo de 1 MB, el límite típico del servidor.
+const IMAGES_BUDGET = 800 * 1024
+// Escalones de reducción si el boletín no entra en el presupuesto.
+const SHRINK_STEPS = [[MAX_IMAGE_SIDE, IMAGE_QUALITY], [1000, 0.72], [850, 0.65], [700, 0.6], [600, 0.55], [500, 0.5]]
+
+function encodeImage(image, maxSide, quality) {
+  const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+  const context = canvas.getContext('2d')
+  context.fillStyle = '#FFFFFF'
+  context.fillRect(0, 0, canvas.width, canvas.height)
+  context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  return { src: canvas.toDataURL('image/jpeg', quality), aspectRatio: canvas.width / canvas.height }
+}
+
+// Formato de una imagen del boletín (data URL) para jsPDF / docx.
+export function bulletinImageFormat(src) {
+  return /^data:image\/jpe?g/i.test(String(src || '')) ? 'jpg' : 'png'
+}
+
+// Prepara las imágenes de las dos pestañas para guardar: todo a JPEG y, si el
+// total pasa el presupuesto, se reduce resolución/calidad hasta que entre.
+// Una imagen repetida (p. ej. copiada del SITREP a la infografía) se procesa una vez.
+export async function shrinkBulletinImages(blockLists) {
+  const sources = [...new Set(blockLists.flatMap((blocks) => (blocks || [])
+    .flatMap((block) => (block.type === 'images' ? block.images.map((image) => image.src) : []))))]
+  const loaded = new Map(await Promise.all(sources.map(async (src) => [src, await loadImage(src).catch(() => null)])))
+  let encoded = new Map()
+  for (const [maxSide, quality] of SHRINK_STEPS) {
+    encoded = new Map(sources.map((src) => {
+      const image = loaded.get(src)
+      if (!image) return [src, src]
+      // Primer escalón: un JPEG que ya cumple el tamaño se deja tal cual (no recomprimir en cada guardado).
+      const alreadyFine = maxSide === MAX_IMAGE_SIDE && bulletinImageFormat(src) === 'jpg'
+        && Math.max(image.naturalWidth, image.naturalHeight) <= maxSide
+      return [src, alreadyFine ? src : encodeImage(image, maxSide, quality).src]
+    }))
+    const total = [...encoded.values()].reduce((sum, src) => sum + src.length, 0)
+    if (total <= IMAGES_BUDGET) break
+  }
+  return blockLists.map((blocks) => (blocks || []).map((block) => (block.type === 'images'
+    ? { ...block, images: block.images.map((image) => ({ ...image, src: encoded.get(image.src) || image.src })) }
+    : block)))
+}
+
 export async function imageFileToPng(file) {
   if (!file?.type?.startsWith('image/')) throw new Error('Pega o selecciona una imagen (PNG o JPG).')
   const url = URL.createObjectURL(file)
   try {
-    const image = await loadImage(url)
-    const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(image.naturalWidth, image.naturalHeight))
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
-    const context = canvas.getContext('2d')
-    context.fillStyle = '#FFFFFF'
-    context.fillRect(0, 0, canvas.width, canvas.height)
-    context.drawImage(image, 0, 0, canvas.width, canvas.height)
-    return { image: canvas.toDataURL('image/png'), aspectRatio: canvas.width / canvas.height }
+    const { src, aspectRatio } = encodeImage(await loadImage(url), MAX_IMAGE_SIDE, IMAGE_QUALITY)
+    return { image: src, aspectRatio }
   } finally {
     URL.revokeObjectURL(url)
   }

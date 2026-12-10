@@ -7,6 +7,7 @@ import {
   Header,
   HeightRule,
   HeadingLevel,
+  HorizontalPositionRelativeFrom,
   ImageRun,
   PageBreak,
   PageNumber,
@@ -19,7 +20,9 @@ import {
   TableRow,
   TextDirection,
   TextRun,
+  TextWrappingType,
   VerticalAlign,
+  VerticalPositionRelativeFrom,
   WidthType,
 } from 'docx'
 import { buildMunicipalCoeSummary, uniqueActiveCoeRows } from './coeConfig.js'
@@ -47,7 +50,7 @@ import { PATRIMONY_ICON, PATRIMONY_LABEL, patrimonyTotal } from './patrimony.js'
 import { sitrepFileName } from './sitrepFileName.js'
 import { otrosNote } from './assistanceOtros.js'
 import { buildBonosTable, bonosDetail } from './bonosTable.js'
-import { manualHeaderLines } from './manualHydroBulletin.js'
+import { bulletinImageFormat, manualHeaderLines } from './manualHydroBulletin.js'
 
 const COLORS = {
   navy: '1F3C69',
@@ -141,7 +144,7 @@ const INDICATORS = [
   ['DestruidosPrivados', 'Bienes Privados Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'bienes privados destruidos.png'],
   ['AfectadosPublicos', 'Bienes Públicos Afectados', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública afectada.png'],
   ['DestruidosPublicos', 'Bienes Públicos Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública destruida.png'],
-  ['__patrimonio__', PATRIMONY_LABEL, 'Afectación a servicios básicos esenciales e infraestructura', PATRIMONY_ICON],
+  ['__Bienes Patrimoniales__', PATRIMONY_LABEL, 'Afectación a servicios básicos esenciales e infraestructura', PATRIMONY_ICON],
   ['AfectadosEducativos', 'Centros Educativos Afectados a la Infraestructura', 'Infraestructura sectorial', 'establecimiento educativo afectado.png'],
   ['DestruidosEducativos', 'Centros Educativos Destruidos', 'Infraestructura sectorial', 'establecimiento educativo destruido.png'],
   ['FuncionalEducativos', 'Centros Educativos Afectados Funcionalmente', 'Infraestructura sectorial', 'educacion_mtt5.png'],
@@ -389,6 +392,32 @@ function proportionalWidths(columns, total = CONTENT_WIDTH_DXA, firstWide = fals
   const weightTotal = weights.reduce((acc, value) => acc + value, 0)
   const widths = weights.map((value) => Math.floor(total * value / weightTotal))
   widths[widths.length - 1] += total - widths.reduce((acc, value) => acc + value, 0)
+  return widths
+}
+
+// 4.5 Personas fallecidas: No. y Provincia con el ancho justo de su contenido;
+// el resto se reparte por pesos para que Descripción tenga más espacio.
+function deceasedTableWidths(columns, items) {
+  // Ancho aproximado de Barlow Condensed a 6.5 pt en DXA por carácter + márgenes de celda.
+  const textDxa = (text) => Math.ceil(String(text ?? '').length * 6.5 * 0.5 * 20)
+  const fitted = columns.map((column) => {
+    if (column.key === '__no__') return Math.max(textDxa(column.label), textDxa('Total'), textDxa(items.length)) + 140
+    if (column.key === 'Provincia') {
+      return Math.max(textDxa(column.label), ...items.map((row, index) => textDxa(tableValue(column, row?.Provincia, row, index)))) + 140
+    }
+    return null
+  })
+  const weight = (column) => {
+    if (/descripci/i.test(`${column.key} ${column.label}`)) return 3.6
+    if (/fallecid/i.test(column.key)) return 0.75
+    if (/fecha/i.test(column.key)) return 0.85
+    if (/evento/i.test(column.key)) return 1.1
+    return 1
+  }
+  const fixedTotal = fitted.reduce((total, width) => total + (width || 0), 0)
+  const freeWeights = columns.reduce((total, column, index) => total + (fitted[index] ? 0 : weight(column)), 0)
+  const widths = columns.map((column, index) => fitted[index] || Math.floor((CONTENT_WIDTH_DXA - fixedTotal) * weight(column) / freeWeights))
+  widths[widths.length - 1] += CONTENT_WIDTH_DXA - widths.reduce((total, width) => total + width, 0)
   return widths
 }
 
@@ -735,7 +764,7 @@ function importantPoints({ items, tipoLluviasItems, asistenciaItems, eventosMesI
 function indicatorGroups(items, viasItems) {
   const grouped = new Map(GROUPS.map((group) => [group, []]))
   INDICATORS.forEach((item) => {
-    if (item.key === '__patrimonio__') {
+    if (item.key === '__Bienes Patrimoniales__') {
       grouped.get(item.group).push({ ...item, value: patrimonyTotal(items) })
       return
     }
@@ -1127,7 +1156,18 @@ function buildHeader(assets, publishedAt) {
       ],
     }),
   ]
-  return new Header({ children: [new Table({
+  // Franja azul pegada al borde superior y derecho de la hoja (flotante, detrás del texto).
+  const mmToEmu = (mm) => Math.round(mm * 36000)
+  const band = new Paragraph({ spacing: { before: 0, after: 0 }, children: [new ImageRun({
+    type: 'png', data: assets.headerBand,
+    transformation: { width: Math.round(131 * 96 / 25.4), height: Math.round(131 * 74 / 1275 * 96 / 25.4) },
+    floating: {
+      horizontalPosition: { relative: HorizontalPositionRelativeFrom.PAGE, offset: mmToEmu(79) },
+      verticalPosition: { relative: VerticalPositionRelativeFrom.PAGE, offset: 0 },
+      wrap: { type: TextWrappingType.NONE }, behindDocument: true, allowOverlap: true,
+    },
+  })] })
+  return new Header({ children: [band, new Table({
     rows: [new TableRow({ children: [tableCell([left], { width: 3200 }), tableCell(right, { width: 6550 })] })],
     width: { size: CONTENT_WIDTH_DXA, type: WidthType.DXA }, columnWidths: [3200, 6550], layout: TableLayoutType.FIXED,
     borders: Object.fromEntries(['top', 'bottom', 'left', 'right', 'insideHorizontal', 'insideVertical'].map((side) => [side, { style: BorderStyle.NONE, size: 0, color: COLORS.white }])),
@@ -1271,7 +1311,7 @@ function freeHydrometeorologyContent(blocks) {
       return new Paragraph({
         children: sizes.flatMap((item, index) => [
           ...(index ? [textRun(' ', false, { size })] : []),
-          new ImageRun({ type: 'png', data: item.image.src, transformation: { width: item.width, height: item.height } }),
+          new ImageRun({ type: bulletinImageFormat(item.image.src), data: item.image.src, transformation: { width: item.width, height: item.height } }),
         ]),
         alignment: alignment === AlignmentType.JUSTIFIED ? AlignmentType.CENTER : alignment,
         spacing: { before: 40, after: 80 },
@@ -1555,12 +1595,13 @@ export async function buildEventosLluviasWord({
   const entityLabel = reportScope === 'provincial' ? 'Cantón' : 'Provincia'
   const groups = indicatorGroups(items, viasCategoriaItems)
   const iconNames = [...new Set(groups.flatMap((group) => group.items.map((item) => item?.icon)).filter(Boolean))]
-  const [headerLogo, footer, ...iconData] = await Promise.all([
+  const [headerLogo, headerBand, footer, ...iconData] = await Promise.all([
     imageData(assetUrl('sitrep-template', 'republica-ecuador.png', assetBaseUrl)),
+    imageData(assetUrl('sitrep-template', 'franja-superior.png', assetBaseUrl)),
     imageData(assetUrl('sitrep-template', 'footer-institucional.png', assetBaseUrl)),
     ...iconNames.map((icon) => imageData(assetUrl('iconos%20SITREP', icon, assetBaseUrl), 96)),
   ])
-  const assets = { headerLogo, footer, icons: Object.fromEntries(iconNames.map((icon, index) => [icon, iconData[index]])) }
+  const assets = { headerLogo, headerBand, footer, icons: Object.fromEntries(iconNames.map((icon, index) => [icon, iconData[index]])) }
   const baseMetadata = periodMetadata(publishedAt, sitrepNumber, startDate, endDate)
   const metadata = report24h
     ? { ...baseMetadata, title: `Reporte de lluvias con incidencia del Evento El Niño, del ${baseMetadata.startLong} al ${baseMetadata.endLong}` }
@@ -1866,6 +1907,7 @@ export async function buildEventosLluviasWord({
         excludeKeys: deceasedKeys.filter((key) => /id$/i.test(key)),
         columnLabels: { Canton: 'Cantón' },
         totalKeys: deceasedCountKey ? [deceasedCountKey] : [],
+        widths: (columns) => deceasedTableWidths(columns, personasFallecidasItems),
       },
     )
     children.push(sourceLine(metadata))

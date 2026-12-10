@@ -1,8 +1,8 @@
-// Indicador de Patrimonio del SITREP (PDF, Word y HTML). Toma la primera columna
-// del servicio cuyo nombre contenga "patrimonio"; si el servicio aún no la
+// Indicador de Bienes Patrimoniales del SITREP (PDF, Word y HTML). Toma la primera columna
+// del servicio cuyo nombre contenga "Bienes Patrimoniales"; si el servicio aún no la
 // envía, el indicador se muestra igual con valor 0.
 
-export const PATRIMONY_LABEL = 'Patrimonio'
+export const PATRIMONY_LABEL = 'Bienes Patrimoniales'
 export const PATRIMONY_ICON = 'Infraestructura pública afectada.png'
 
 export function patrimonyKey(items = []) {

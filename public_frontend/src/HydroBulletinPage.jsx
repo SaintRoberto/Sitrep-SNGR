@@ -9,6 +9,7 @@ import {
   htmlToBlocks,
   imageFileToPng,
   normalizeFreeBulletin,
+  shrinkBulletinImages,
   toFreeBulletin,
 } from './utils/manualHydroBulletin.js'
 
@@ -340,13 +341,20 @@ function BulletinForm({ token, bulletinId, initialBulletin, onSaved, onCancel })
     setFormError('')
     setSaving(true)
     try {
-      const datos = normalizeFreeBulletin({ title: title.trim(), blocks: content, infoBlocks: hasContent(infoContent) ? infoContent : [] })
+      const [smallContent, smallInfo] = await shrinkBulletinImages([content, hasContent(infoContent) ? infoContent : []])
+      const datos = normalizeFreeBulletin({ title: title.trim(), blocks: smallContent, infoBlocks: smallInfo })
       const data = await authRequest(bulletinId ? `/api/hydro-bulletins/${bulletinId}` : '/api/hydro-bulletins', {
         token, method: bulletinId ? 'PUT' : 'POST', body: JSON.stringify({ datos }),
       })
       await onSaved(data.message || 'Boletín guardado')
     } catch (err) {
-      setFormError(err.message || 'No se pudo guardar el boletín.')
+      const tooLarge = err.status === 413
+      const noReply = !err.status || err.status >= 500
+      setFormError(tooLarge
+        ? 'El boletín pesa demasiado para el servidor. Quita alguna imagen o usa imágenes más pequeñas.'
+        : noReply && err.message === 'No se pudo completar la solicitud'
+          ? `El servidor no respondió al guardar el boletín${err.status ? ` (error ${err.status})` : ''}. Intenta de nuevo; si sigue, avisa a sistemas.`
+          : err.message || 'No se pudo guardar el boletín.')
       setSaving(false)
     }
   }

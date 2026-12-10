@@ -38,7 +38,7 @@ const PAGE = { width: 210, height: 297, left: 20, right: 18, top: 27, firstTop: 
 PAGE.contentWidth = PAGE.width - PAGE.left - PAGE.right
 
 const TEMPLATE_FILES = {
-  headerLogo: 'republica-ecuador.png', footer: 'footer-institucional.png',
+  headerLogo: 'republica-ecuador.png', headerBand: 'franja-superior.png', footer: 'footer-institucional.png',
   fontRegular: 'BarlowCondensed-Regular.ttf', fontBold: 'BarlowCondensed-SemiBold.ttf',
   fontItalic: 'BarlowCondensed-LightItalic.ttf',
 }
@@ -127,7 +127,7 @@ const INDICATORS = [
   ['DestruidosPrivados', 'Bienes Privados Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'bienes privados destruidos.png'],
   ['AfectadosPublicos', 'Bienes Públicos Afectados', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública afectada.png'],
   ['DestruidosPublicos', 'Bienes Públicos Destruidos', 'Afectación a servicios básicos esenciales e infraestructura', 'Infraestructura pública destruida.png'],
-  ['__patrimonio__', PATRIMONY_LABEL, 'Afectación a servicios básicos esenciales e infraestructura', PATRIMONY_ICON],
+  ['__Bienes Patrimoniales__', PATRIMONY_LABEL, 'Afectación a servicios básicos esenciales e infraestructura', PATRIMONY_ICON],
   ['AfectadosEducativos', 'Centros Educativos Afectados a la Infraestructura', 'Infraestructura sectorial', 'establecimiento educativo afectado.png'],
   ['DestruidosEducativos', 'Centros Educativos Destruidos', 'Infraestructura sectorial', 'establecimiento educativo destruido.png'],
   ['FuncionalEducativos', 'Centros Educativos Afectados Funcionalmente', 'Infraestructura sectorial', 'educacion_mtt5.png'],
@@ -376,6 +376,8 @@ function font(doc, style = 'normal', size = 9, color = C.black) {
 }
 
 function renderHeader(doc, { assets, metadata, publishedAt, pageNumber, pageCount }) {
+  // Franja azul pegada al borde superior y derecho de la hoja.
+  doc.addImage(assets.headerBand, 'PNG', 79, 0, 131, 131 * 74 / 1275)
   doc.addImage(assets.headerLogo, 'PNG', 20, 3.3, 36, 18.3)
   font(doc, 'bold', 10.7, [39, 49, 145])
   doc.text('Secretaría Nacional De Gestión de Riesgos', 193, 10, { align: 'right' })
@@ -1067,7 +1069,7 @@ function renderEventsTable(doc, currentY, items, metadata, entityKey = 'Provinci
 function indicatorGroups(items, viasItems) {
   const grouped = new Map(GROUPS.map((group) => [group, []]))
   INDICATORS.forEach((item) => {
-    if (item.key === '__patrimonio__') {
+    if (item.key === '__Bienes Patrimoniales__') {
       grouped.get(item.group).push({ ...item, value: patrimonyTotal(items) })
       return
     }
@@ -1466,9 +1468,27 @@ function renderGenericTable(doc, currentY, items, options = {}) {
   const weightTotal = configuredWeights
     ? columns.reduce((total, column) => total + (configuredWeights[column.key] || 1), 0)
     : 0
-  const columnWidths = columns.map((column, index) => configuredWeights
+  let columnWidths = columns.map((column, index) => configuredWeights
     ? tableWidth * (configuredWeights[column.key] || 1) / weightTotal
     : index === textIndex ? textWidth : otherWidth)
+  // fitKeys: columnas con el ancho justo de su contenido; el resto se reparte por pesos.
+  if (options.fitKeys?.length) {
+    const fontSize = options.fontSize || 6.2
+    const fitted = columns.map((column, index) => {
+      if (!options.fitKeys.includes(column.key)) return null
+      const texts = body.map((row) => row[index])
+      doc.setFont('BarlowCondensed', 'bold')
+      doc.setFontSize(fontSize)
+      let widest = Math.max(doc.getTextWidth(String(column.label)), ...texts.map((text) => doc.getTextWidth(String(text ?? ''))))
+      doc.setFont('BarlowCondensed', 'normal')
+      widest = Math.max(widest, ...texts.map((text) => doc.getTextWidth(String(text ?? ''))))
+      return widest + 2 * 0.55 + 1
+    })
+    const fixedTotal = fitted.reduce((total, width) => total + (width || 0), 0)
+    const freeWeights = columns.reduce((total, column, index) => total + (fitted[index] ? 0 : (configuredWeights?.[column.key] || 1)), 0)
+    columnWidths = columns.map((column, index) => fitted[index]
+      || (tableWidth - fixedTotal) * (configuredWeights?.[column.key] || 1) / freeWeights)
+  }
   const columnStyles = {}
   columns.forEach((column, index) => {
     const alignLeft = configuredWeights
@@ -1558,7 +1578,8 @@ function renderDeceasedPeople(doc, currentY, items, metadata) {
     fontSize: 7,
     vertical: false,
     boldColumns: [],
-    columnWidthWeights: { __no__: 0.35, Provincia: 0.8, Descripcion: 2.6, Descripción: 2.6, Evento: 1.3 },
+    fitKeys: ['__no__', 'Provincia'],
+    columnWidthWeights: { __no__: 0.35, Provincia: 0.8, Descripcion: 3.6, Descripción: 3.6, Evento: 1.1, Fallecidos: 0.75, Fecha: 0.85 },
     total: true,
     totalKeys: countKey ? [countKey] : [],
   })
