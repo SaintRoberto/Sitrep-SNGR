@@ -13,6 +13,7 @@ import { exportWaterBodiesPdf } from './utils/waterBodiesPdf.js'
 import { processHydrometeorologyPdf } from './utils/hydrometeorologyPdf.js'
 import { buildManualHydrometeorology, MANUAL_BULLETIN_STORAGE_KEY, normalizeManualBulletin } from './utils/manualHydroBulletin.js'
 import ManualBulletinPreview from './ManualBulletinPreview.jsx'
+import SitrepCantonalApp from './SitrepCantonalApp.jsx'
 import { AUTH_TOKEN_KEY, authRequest } from './authApi.js'
 import { otrosNote } from './utils/assistanceOtros.js'
 import { buildBonosTable, bonosDetail } from './utils/bonosTable.js'
@@ -42,6 +43,7 @@ import {
   cantonMapBounds,
   cantonPathData,
   cantonProjection,
+  normalizeTerritory as normalizeCantonName,
   provinceCantons,
 } from './utils/cantonImpactMap.js'
 
@@ -481,6 +483,52 @@ function filterRowsForScope(rows, selectedProvinces, provincialScope) {
   return sourceRows.some((row) => rowProvince(row))
     ? filterRowsByProvinces(sourceRows, selectedProvinces)
     : sourceRows
+}
+
+// Cantones que reporta una fila: campo Canton/CantonNombre (puede traer varios
+// separados por coma) o, si no existe, el 2do segmento de "Ubicacion".
+function rowCantonNames(row) {
+  const direct = String(row?.Canton ?? row?.CantonNombre ?? '').trim()
+  if (direct) return direct.split(/[,;|]+/).map((value) => value.trim()).filter(Boolean)
+  const locationParts = String(row?.Ubicacion ?? row?.ubicacion ?? '').split('/').map((part) => part.trim())
+  return locationParts[1] ? [locationParts[1]] : []
+}
+
+// Filtro de cantones del SITREP provincial. cantonKeys es null cuando están todos
+// seleccionados (no se filtra). Las filas sin cantón (nivel provincial, totales por
+// tipo, etc.) se conservan porque no pertenecen a un cantón específico.
+function filterRowsByCantons(rows, cantonKeys) {
+  const sourceRows = Array.isArray(rows) ? rows : []
+  if (!cantonKeys) return sourceRows
+  return sourceRows.filter((row) => {
+    const names = rowCantonNames(row)
+    if (!names.length) return true
+    return names.some((name) => cantonKeys.has(normalizeCantonName(name)))
+  })
+}
+
+// Totales DPA recalculados para los cantones elegidos.
+function cantonSubsetDpaTotals(mainItems, eventItems = []) {
+  const cantons = new Set()
+  const parishes = new Set()
+  mainItems.forEach((row) => {
+    if (!n(row?.NumeroEventos) && !n(row?.ImpactadasPersonas)) return
+    rowCantonNames(row).forEach((name) => cantons.add(normalizeCantonName(name)))
+  })
+  eventItems.forEach((row) => {
+    rowCantonNames(row).forEach((name) => cantons.add(normalizeCantonName(name)))
+  })
+  ;[...mainItems, ...eventItems].forEach((row) => {
+    const cantonKey = normalizeCantonName(rowCantonNames(row)[0])
+    const parishKey = normalizeCantonName(rowTerritory(row, ['Parroquia', 'ParroquiaNombre'], 2))
+    if (parishKey) parishes.add(`${cantonKey}|${parishKey}`)
+  })
+  const parishCountFromRows = mainItems.reduce((total, row) => total + n(row?.NumeroParroquias ?? row?.TotalParroquias), 0)
+  return {
+    TotalProvincias: cantons.size ? 1 : 0,
+    TotalCantones: cantons.size,
+    TotalParroquias: Math.max(parishes.size, parishCountFromRows),
+  }
 }
 
 function rowTerritory(row, keys, locationIndex) {
@@ -1362,6 +1410,86 @@ function ProvinceMultiSelect({ value, onChange, disabled = false }) {
   )
 }
 
+// Multiselector de cantones del SITREP provincial. value = cantones elegidos;
+// por defecto vienen todos los de la provincia.
+function CantonMultiSelect({ options, value, onChange, disabled = false }) {
+  const detailsRef = useRef(null)
+  const selected = Array.isArray(value) ? value : []
+  const selectedSet = new Set(selected)
+  const allSelected = options.length > 0 && selected.length >= options.length
+  const summary = !options.length
+    ? 'Seleccione una provincia'
+    : allSelected
+      ? 'Todos los cantones'
+      : selected.length === 0
+        ? 'Ningún cantón seleccionado'
+        : selected.length <= 2
+          ? selected.join(', ')
+          : `${selected.length} de ${options.length} cantones`
+
+  const toggleCanton = (canton) => {
+    onChange(selectedSet.has(canton)
+      ? selected.filter((item) => item !== canton)
+      : options.filter((item) => item === canton || selectedSet.has(item)))
+  }
+
+  useEffect(() => {
+    const closeOnOutsideClick = (event) => {
+      if (!detailsRef.current?.contains(event.target)) detailsRef.current?.removeAttribute('open')
+    }
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') detailsRef.current?.removeAttribute('open')
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [])
+
+  const isDisabled = disabled || !options.length
+  return (
+    <div className="province-multiselect-field">
+      <span className="province-multiselect-label">Cantones</span>
+      <details
+        ref={detailsRef}
+        className={`province-multiselect${isDisabled ? ' disabled' : ''}`}
+        onClick={(event) => {
+          if (isDisabled) event.preventDefault()
+        }}
+      >
+        <summary aria-label={`Cantones: ${summary}`}>
+          <span className="province-multiselect-summary">{summary}</span>
+          {options.length > 0 && !allSelected && <span className="province-multiselect-count">{selected.length}</span>}
+          <span className="province-multiselect-chevron" aria-hidden="true">⌄</span>
+        </summary>
+        <div className="province-multiselect-menu" role="group" aria-label="Seleccionar cantones">
+          <label className="province-checkbox-option all-provinces-option">
+            <input
+              type="checkbox"
+              checked={allSelected}
+              onChange={() => onChange(allSelected ? [] : options)}
+            />
+            <span>Todos los cantones</span>
+          </label>
+          <div className="province-multiselect-divider" />
+          {options.map((canton) => (
+            <label className="province-checkbox-option" key={canton}>
+              <input
+                type="checkbox"
+                checked={selectedSet.has(canton)}
+                onChange={() => toggleCanton(canton)}
+              />
+              <span>{canton}</span>
+            </label>
+          ))}
+        </div>
+      </details>
+    </div>
+  )
+}
+
 // El "Reporte por horas" no está disponible para el rol usuario; sí para
 // administradores y las cuentas admin / administrador.
 function canGenerateReport24h(user) {
@@ -1403,6 +1531,26 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
   const isComparison = reportOutputType === 'sitrep-comparison'
   const isProvincialSitrep = reportOutputType === 'sitrep-provincial' || (isComparison && comparisonScope === 'provincial')
   const isSitrep = reportOutputType === 'sitrep' || reportOutputType === 'sitrep-provincial'
+  // Multiselector de cantones (solo SITREP provincial): por defecto todos los
+  // cantones de la provincia elegida. Se filtra sobre la misma info provincial.
+  const cantonOptions = useMemo(() => (
+    reportOutputType === 'sitrep-provincial' && selectedProvinces.length === 1
+      ? [...new Set(provinceCantons(selectedProvinces[0]).map((canton) => canton.name))]
+        .sort((left, right) => left.localeCompare(right, 'es'))
+      : []
+  ), [reportOutputType, selectedProvinces])
+  // La selección queda ligada a la lista de cantones; al cambiar de provincia
+  // vuelve a "todos" sin necesidad de un efecto.
+  const [cantonSelection, setCantonSelection] = useState({ options: null, names: [] })
+  const selectedCantons = cantonSelection.options === cantonOptions ? cantonSelection.names : cantonOptions
+  const setSelectedCantons = useCallback((names) => setCantonSelection({ options: cantonOptions, names }), [cantonOptions])
+  // null = todos los cantones (sin filtro).
+  const selectedCantonKeys = useMemo(() => {
+    if (!cantonOptions.length || selectedCantons.length >= cantonOptions.length) return null
+    return new Set(selectedCantons.map((name) => normalizeCantonName(name)))
+  }, [cantonOptions, selectedCantons])
+  // Con subconjunto, el % de COE cantonales se calcula sobre los cantones elegidos.
+  const cantonTotalOverride = selectedCantonKeys ? { __cantonTotal: selectedCantons.length } : null
   const [thematicReportType, setThematicReportType] = useState('water-bodies')
   const [sitrepNumber, setSitrepNumber] = useState('')
   const [highImpactEventCount, setHighImpactEventCount] = useState('')
@@ -1532,10 +1680,12 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
     const data = await response.json()
     if (!response.ok) throw new Error(data?.error || 'Error consultando bonos del MTDH')
     return {
-      items: isProvincialSitrep ? (data?.items || []) : filterRowsForScope(data?.items, selectedProvinces, false),
+      items: isProvincialSitrep
+        ? filterRowsByCantons(data?.items || [], selectedCantonKeys)
+        : filterRowsForScope(data?.items, selectedProvinces, false),
       detalle: data?.detalleBonos || '',
     }
-  }, [buildApiUrl, isProvincialSitrep, selectedProvinces])
+  }, [buildApiUrl, isProvincialSitrep, selectedCantonKeys, selectedProvinces])
   const loadProvincialExtras = useCallback(async () => {
     if (!isProvincialSitrep) {
       return { detalle2Items: [], asistenciaEventoItems: [] }
@@ -1555,11 +1705,17 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
       throw new Error(asistenciaEventoData?.error || 'Error consultando asistencia por evento del SITREP provincial')
     }
     return {
-      detalle2Items: Array.isArray(detalle2Data?.items) ? detalle2Data.items : [],
-      asistenciaEventoItems: Array.isArray(asistenciaEventoData?.items) ? asistenciaEventoData.items : [],
+      detalle2Items: filterRowsByCantons(detalle2Data?.items, selectedCantonKeys),
+      asistenciaEventoItems: filterRowsByCantons(asistenciaEventoData?.items, selectedCantonKeys),
     }
-  }, [buildProvincialAssistanceEventUrl, buildProvincialDetail2Url, isProvincialSitrep])
+  }, [buildProvincialAssistanceEventUrl, buildProvincialDetail2Url, isProvincialSitrep, selectedCantonKeys])
   const dateRangeValid = Boolean(desde && hasta && desde <= hasta)
+
+  const validateCantonSelection = () => {
+    if (selectedCantonKeys && !selectedCantonKeys.size) {
+      throw new Error('Selecciona al menos un cantón para generar el SITREP provincial.')
+    }
+  }
 
   const validateDateRange = () => {
     if (!desde || !hasta) throw new Error('Selecciona las fechas Desde y Hasta.')
@@ -2276,7 +2432,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
     setEventosAltoImpactoItems([])
     setEventosDetalle2ProvincialItems([])
     setAsistenciaEventoProvincialItems([])
-  }, [tipo, selectedProvinces, reportOutputType, desde, hasta])
+  }, [tipo, selectedProvinces, selectedCantonKeys, reportOutputType, desde, hasta])
 
   const onConsultar = async (event) => {
     event.preventDefault()
@@ -2289,6 +2445,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
       if (isProvincialSitrep && selectedProvinces.length !== 1) {
         throw new Error('Selecciona una provincia para generar el SITREP provincial.')
       }
+      validateCantonSelection()
       if (tipo === 'lluvias' && reportOutputType !== 'water-bodies') validateHighImpactEventCount()
 
       if (tipo === 'lluvias' && reportOutputType === 'water-bodies') {
@@ -2468,7 +2625,10 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
 
         const provincialExtras = await loadProvincialExtras()
 
-        const scopedRows = (rows) => filterRowsForScope(rows, selectedProvinces, isProvincialSitrep)
+        const scopedRows = (rows) => filterRowsByCantons(
+          filterRowsForScope(rows, selectedProvinces, isProvincialSitrep),
+          isProvincialSitrep ? selectedCantonKeys : null
+        )
         const filteredMainItems = scopedRows(dataMain?.items)
         const filteredHighImpactItems = scopedRows(dataEventosAltoImpacto?.items)
         const localHighImpactLimit = Number(highImpactEventCount.trim() || (isReport24h ? 0 : 15))
@@ -2476,7 +2636,9 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
         setTipoLluviasItems(scopedRows(dataTipos?.items))
         setAsistenciaItems(scopedRows(dataAsistencia?.items))
         setDpaTotals(isProvincialSitrep
-          ? (dataDpa?.items || [])[0] || null
+          ? (selectedCantonKeys
+            ? cantonSubsetDpaTotals(filteredMainItems, filteredHighImpactItems)
+            : (dataDpa?.items || [])[0] || null)
           : selectedProvinces.length
           ? provincialDpaTotals(selectedProvinces, filteredMainItems, filteredHighImpactItems)
           : (dataDpa?.items || [])[0] || null)
@@ -2501,7 +2663,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
           isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
         )))
         setCoeMunicipalItems(scopedRows(dataCoeMunicipal?.items).map((row) => (
-          isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
+          isProvincialSitrep ? { Provincia: selectedProvinceName, ...row, ...cantonTotalOverride } : row
         )))
         setCopaeItems(scopedRows(dataCopae?.items).map((row) => (
           isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
@@ -2592,6 +2754,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
       if (isProvincialSitrep && selectedProvinces.length !== 1) {
         throw new Error('Selecciona una provincia para generar el SITREP provincial.')
       }
+      validateCantonSelection()
       validateHighImpactEventCount()
       if (!isReport24h) validateAnalystName()
 
@@ -2709,7 +2872,10 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
 
       const provincialExtras = await loadProvincialExtras()
 
-      const filteredItems = (data) => filterRowsForScope(data?.items, selectedProvinces, isProvincialSitrep)
+      const filteredItems = (data) => filterRowsByCantons(
+        filterRowsForScope(data?.items, selectedProvinces, isProvincialSitrep),
+        isProvincialSitrep ? selectedCantonKeys : null
+      )
       const reportMainItems = reconcileRoadKilometers(filteredItems(dataMain))
       const reportTipoItems = filteredItems(dataTipos)
       const reportHighImpactItems = filteredItems(dataEventosAltoImpacto)
@@ -2720,7 +2886,9 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
       const enrichedHighImpactItems = await loadHighImpactActivities(limitedHighImpactItems)
       const enrichedDetalle2Items = await loadHighImpactActivities(provincialExtras.detalle2Items)
       const reportDpaTotals = isProvincialSitrep
-        ? (dataDpa?.items || [])[0] || null
+        ? (selectedCantonKeys
+          ? cantonSubsetDpaTotals(reportMainItems, reportHighImpactItems)
+          : (dataDpa?.items || [])[0] || null)
         : selectedProvinces.length
         ? provincialDpaTotals(selectedProvinces, reportMainItems, reportHighImpactItems)
         : (dataDpa?.items || [])[0] || null
@@ -2768,7 +2936,7 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
           isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
         )),
         municipalCoeItems: filteredItems(dataCoeMunicipal).map((row) => (
-          isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
+          isProvincialSitrep ? { Provincia: selectedProvinceName, ...row, ...cantonTotalOverride } : row
         )),
         parishCoeItems: filteredItems(dataCopae).map((row) => (
           isProvincialSitrep ? { Provincia: selectedProvinceName, ...row } : row
@@ -2915,6 +3083,18 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
     }
   }
 
+  // El SITREP cantonal vive en su propio componente (SitrepCantonalApp.jsx).
+  if (reportOutputType === 'sitrep-cantonal') {
+    return (
+      <SitrepCantonalApp
+        user={user}
+        bulletinSelection={bulletinSelection}
+        bulletinsVersion={bulletinsVersion}
+        onReportTypeChange={setReportOutputType}
+      />
+    )
+  }
+
   return (
     <main className="app-shell">
       <section className="card">
@@ -2949,6 +3129,18 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
                   }}
                 />
                 <span>SITREP provincial</span>
+              </label>
+              )}
+              {allowedScopes.provincial && (
+              <label className="report-type-option">
+                <input
+                  type="radio"
+                  name="report-output-type"
+                  value="sitrep-cantonal"
+                  checked={false}
+                  onChange={(event) => setReportOutputType(event.target.value)}
+                />
+                <span>SITREP cantonal</span>
               </label>
               )}
               <label className={isComparison ? 'report-type-option selected' : 'report-type-option'}>
@@ -3140,6 +3332,14 @@ function App({ user = null, bulletinSelection = null, bulletinsVersion = 0 }) {
                     <ProvinceMultiSelect
                       value={selectedProvinces}
                       onChange={setSelectedProvinces}
+                      disabled={loading}
+                    />
+                  )}
+                  {reportOutputType === 'sitrep-provincial' && (
+                    <CantonMultiSelect
+                      options={cantonOptions}
+                      value={selectedCantons}
+                      onChange={setSelectedCantons}
                       disabled={loading}
                     />
                   )}

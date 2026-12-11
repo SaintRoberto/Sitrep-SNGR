@@ -69,7 +69,7 @@ const IMAGE_QUALITY = 0.85
 // así la petición queda por debajo de 1 MB, el límite típico del servidor.
 const IMAGES_BUDGET = 800 * 1024
 // Escalones de reducción si el boletín no entra en el presupuesto.
-const SHRINK_STEPS = [[MAX_IMAGE_SIDE, IMAGE_QUALITY], [1000, 0.72], [850, 0.65], [700, 0.6], [600, 0.55], [500, 0.5]]
+const SHRINK_STEPS = [[MAX_IMAGE_SIDE, IMAGE_QUALITY], [1000, 0.72], [850, 0.65], [700, 0.6], [600, 0.55], [500, 0.5], [420, 0.45], [350, 0.4]]
 
 function encodeImage(image, maxSide, quality) {
   const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight))
@@ -91,10 +91,12 @@ export function bulletinImageFormat(src) {
 // Prepara las imágenes de las dos pestañas para guardar: todo a JPEG y, si el
 // total pasa el presupuesto, se reduce resolución/calidad hasta que entre.
 // Una imagen repetida (p. ej. copiada del SITREP a la infografía) se procesa una vez.
-export async function shrinkBulletinImages(blockLists) {
+export async function shrinkBulletinImages(blockLists, budget = IMAGES_BUDGET) {
   const sources = [...new Set(blockLists.flatMap((blocks) => (blocks || [])
     .flatMap((block) => (block.type === 'images' ? block.images.map((image) => image.src) : []))))]
   const loaded = new Map(await Promise.all(sources.map(async (src) => [src, await loadImage(src).catch(() => null)])))
+  const occurrences = blockLists.flatMap((blocks) => (blocks || [])
+    .flatMap((block) => (block.type === 'images' ? block.images.map((image) => image.src) : [])))
   let encoded = new Map()
   for (const [maxSide, quality] of SHRINK_STEPS) {
     encoded = new Map(sources.map((src) => {
@@ -105,8 +107,9 @@ export async function shrinkBulletinImages(blockLists) {
         && Math.max(image.naturalWidth, image.naturalHeight) <= maxSide
       return [src, alreadyFine ? src : encodeImage(image, maxSide, quality).src]
     }))
-    const total = [...encoded.values()].reduce((sum, src) => sum + src.length, 0)
-    if (total <= IMAGES_BUDGET) break
+    // Se cuenta cada aparición: una imagen en las dos pestañas viaja dos veces.
+    const total = occurrences.reduce((sum, src) => sum + (encoded.get(src) || src).length, 0)
+    if (total <= budget) break
   }
   return blockLists.map((blocks) => (blocks || []).map((block) => (block.type === 'images'
     ? { ...block, images: block.images.map((image) => ({ ...image, src: encoded.get(image.src) || image.src })) }

@@ -19,3 +19,21 @@ export async function authRequest(path, { token, ...options } = {}) {
   return data
 }
 
+
+// Las consultas a /api/public llevan el token del usuario conectado: el backend no
+// aplica el límite de consultas por minuto (429 "Too many requests") a usuarios
+// autenticados. Sin token, todos los que salen por la misma IP comparten el límite.
+export function installPublicApiAuth() {
+  if (typeof window === 'undefined' || window.fetch.__publicApiAuth) return
+  const originalFetch = window.fetch.bind(window)
+  const wrappedFetch = (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : ''
+    const token = localStorage.getItem(AUTH_TOKEN_KEY)
+    if (!token || !url.includes('/api/public')) return originalFetch(input, init)
+    const headers = new Headers(init.headers || {})
+    if (!headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`)
+    return originalFetch(input, { ...init, headers })
+  }
+  wrappedFetch.__publicApiAuth = true
+  window.fetch = wrappedFetch
+}

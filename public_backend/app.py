@@ -14,6 +14,7 @@ load_dotenv(dotenv_path=_ENV_PATH, override=True)
 from core.config import Config
 from core.extensions import init_auth_db, init_db
 from core.routes.auth import auth_bp
+from core.routes.cantonal import sitrep_cantonal_bp
 from core.routes.google_drive import google_drive_bp
 from core.routes.hydro_bulletins import hydro_bulletins_bp
 from core.routes.public import public_bp
@@ -73,6 +74,7 @@ def create_app() -> Flask:
     app.register_blueprint(auth_bp)
     app.register_blueprint(google_drive_bp)
     app.register_blueprint(hydro_bulletins_bp)
+    app.register_blueprint(sitrep_cantonal_bp)
     register_error_handlers(app)
     register_public_rate_limit(app)
     register_auth_hook(app)

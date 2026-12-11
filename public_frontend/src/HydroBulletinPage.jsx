@@ -341,17 +341,33 @@ function BulletinForm({ token, bulletinId, initialBulletin, onSaved, onCancel })
     setFormError('')
     setSaving(true)
     try {
-      const [smallContent, smallInfo] = await shrinkBulletinImages([content, hasContent(infoContent) ? infoContent : []])
-      const datos = normalizeFreeBulletin({ title: title.trim(), blocks: smallContent, infoBlocks: smallInfo })
-      const data = await authRequest(bulletinId ? `/api/hydro-bulletins/${bulletinId}` : '/api/hydro-bulletins', {
-        token, method: bulletinId ? 'PUT' : 'POST', body: JSON.stringify({ datos }),
-      })
+      // Si el servidor lo rechaza por tamaño (413), se reintenta con imágenes más livianas.
+      const budgets = [800, 400, 220, 130].map((kb) => kb * 1024)
+      let data = null
+      let sentKb = 0
+      for (const budget of budgets) {
+        const [smallContent, smallInfo] = await shrinkBulletinImages([content, hasContent(infoContent) ? infoContent : []], budget)
+        const datos = normalizeFreeBulletin({ title: title.trim(), blocks: smallContent, infoBlocks: smallInfo })
+        const body = JSON.stringify({ datos })
+        sentKb = Math.round(body.length / 1024)
+        try {
+          data = await authRequest(bulletinId ? `/api/hydro-bulletins/${bulletinId}` : '/api/hydro-bulletins', {
+            token, method: bulletinId ? 'PUT' : 'POST', body,
+          })
+          break
+        } catch (err) {
+          if (err.status !== 413 || budget === budgets[budgets.length - 1]) {
+            err.sentKb = sentKb
+            throw err
+          }
+        }
+      }
       await onSaved(data.message || 'Boletín guardado')
     } catch (err) {
       const tooLarge = err.status === 413
       const noReply = !err.status || err.status >= 500
       setFormError(tooLarge
-        ? 'El boletín pesa demasiado para el servidor. Quita alguna imagen o usa imágenes más pequeñas.'
+        ? `El servidor rechaza el boletín por tamaño aun reducido a ${err.sentKb} KB: el servidor de producción tiene un límite de subida muy bajo y hay que pedir a sistemas que lo suba.`
         : noReply && err.message === 'No se pudo completar la solicitud'
           ? `El servidor no respondió al guardar el boletín${err.status ? ` (error ${err.status})` : ''}. Intenta de nuevo; si sigue, avisa a sistemas.`
           : err.message || 'No se pudo guardar el boletín.')

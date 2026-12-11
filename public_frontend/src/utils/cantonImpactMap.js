@@ -6,7 +6,7 @@ function n(value) {
   return Number.isFinite(number) ? number : 0
 }
 
-function normalizeTerritory(value) {
+export function normalizeTerritory(value) {
   const cleaned = String(value || '')
     .replace(/\([^)]*\)/g, '')
     .replace(/\bcrnel\.?\b/gi, 'coronel')

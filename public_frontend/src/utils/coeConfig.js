@@ -32,13 +32,22 @@ export function uniqueActiveCoeRows(items, keys) {
 export function buildMunicipalCoeSummary(items) {
   const activeRows = uniqueActiveCoeRows(items, ['Provincia', 'Canton'])
   const activeByProvince = new Map()
+  // SITREP provincial con subconjunto de cantones: las filas traen el total de
+  // cantones elegidos en __cantonTotal y reemplaza al total oficial de la provincia.
+  const totalOverrides = new Map()
+  ;(Array.isArray(items) ? items : []).forEach((row) => {
+    const override = Number(row?.__cantonTotal)
+    const province = normalizeTerritory(row?.Provincia)
+    if (province && Number.isFinite(override) && override > 0) totalOverrides.set(province, override)
+  })
   activeRows.forEach((row) => {
     const province = normalizeTerritory(row?.Provincia)
     if (!province) return
     activeByProvince.set(province, (activeByProvince.get(province) || 0) + 1)
   })
 
-  const rows = TOTAL_CANTONS_BY_PROVINCE.map(([province, totalCantons]) => {
+  const rows = TOTAL_CANTONS_BY_PROVINCE.map(([province, officialTotal]) => {
+    const totalCantons = totalOverrides.get(normalizeTerritory(province)) || officialTotal
     const activeCantons = activeByProvince.get(normalizeTerritory(province)) || 0
     return {
       Provincia: province,
@@ -48,11 +57,12 @@ export function buildMunicipalCoeSummary(items) {
     }
   })
   const totalActive = rows.reduce((total, row) => total + row.CantonesActivos, 0)
+  const totalCantons = rows.reduce((total, row) => total + row.TotalCantones, 0) || TOTAL_CANTONS_NATIONAL
   return {
     rows,
-    totalCantons: TOTAL_CANTONS_NATIONAL,
+    totalCantons,
     totalActive,
-    globalPercentage: TOTAL_CANTONS_NATIONAL ? Math.round((totalActive / TOTAL_CANTONS_NATIONAL) * 100) : 0,
+    globalPercentage: totalCantons ? Math.round((totalActive / totalCantons) * 100) : 0,
   }
 }
 
